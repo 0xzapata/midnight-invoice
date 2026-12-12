@@ -44,6 +44,9 @@
   "triggers": { "crons": ["17 * * * *", "43 3 * * *", "7 * * * *"] },
   // Workers version metadata (id/tag/timestamp of the running version), shown in the operator console.
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
+  // Custom domain (Cloudflare creates the DNS record and certificate). The workers.dev address stays on too.
+  "routes": [{ "pattern": "midnight-invoice.migokartel.xyz", "custom_domain": true }],
+  "workers_dev": true,
   "vars": {
     // Public base URL used in agent verification links. Empty = use the request origin.
     "APP_URL": ""
