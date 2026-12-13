@@ -169,6 +169,16 @@ describe('AuthorizeAgent (OAuth consent screen)', () => {
     expect(screen.getByTestId('existing-agent')).toHaveTextContent('already connected');
   });
 
+  it('marks the permissions a connected app asks for in addition (MCP scope step-up)', async () => {
+    connect();
+    serve(() => fake.json(200, preview({ requestedScopes: ['invoices:read', 'invoices:send'], existingAgent: { id: 'a1', name: 'Claude', scopes: ['invoices:read'] } })));
+    renderAt(`/agents/authorize?request=${ID}`);
+    expect(await screen.findByTestId('added-scopes')).toHaveTextContent('1 permission it does not have yet');
+    expect(screen.getByTestId('added-scopes')).toHaveTextContent('email invoices');
+    expect(screen.getAllByTestId('scope-new')).toHaveLength(1);
+    expect(screen.getByTestId('scope-new').closest('label')).toHaveTextContent('invoices:send');
+  });
+
   it.each([
     [404, 'not_found', undefined, 'No such request'],
     [409, 'conflict', { status: 'denied' }, 'This request was already denied'],

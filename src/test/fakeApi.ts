@@ -460,6 +460,8 @@ export function createFakeApi() {
       state.reviews = { ...state.reviews, clients: state.reviews.clients.filter((r) => r.id !== id) };
       return json(200, { client: clients.get(id) ?? null, confirmed: !!entry });
     }
+    // Approvals (badge, banner): none unless a test installs fakeApprovals.ts.
+    if (method === 'GET' && path === '/approvals') return json(200, { approvals: [], pendingCount: 0 });
     return apiError(404, 'not_found', `No route for ${method} ${path}`);
   }
 

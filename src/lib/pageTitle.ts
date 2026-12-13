@@ -11,6 +11,7 @@ const ROUTE_TITLES: ReadonlyArray<[pattern: string, title: string]> = [
   ['/agents/approve', 'Approve agent'],
   ['/agents/authorize', 'Authorize app'],
   ['/agents', 'Agents'],
+  ['/approvals', 'Approvals'],
   ['/activity', 'Activity'],
   ['/account/connect', 'Account'],
   ['/account', 'Account'],
