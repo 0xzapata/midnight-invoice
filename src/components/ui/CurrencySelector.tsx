@@ -23,9 +23,25 @@ interface CurrencySelectorProps {
   onChange: (value: string) => void;
   className?: string;
   align?: "start" | "center" | "end";
+  /** Id of the trigger button, so a `<label htmlFor>` names it. */
+  id?: string;
+  "aria-label"?: string;
+  "aria-labelledby"?: string;
 }
 
-export function CurrencySelector({ value, onChange, className, align = "start" }: CurrencySelectorProps) {
+/**
+ * Currency combobox. Give it a name: `id` + a `<label htmlFor>`, `aria-labelledby`
+ * or `aria-label` (without one it falls back to "Currency").
+ */
+export function CurrencySelector({
+  value,
+  onChange,
+  className,
+  align = "start",
+  id,
+  "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy,
+}: CurrencySelectorProps) {
   const [open, setOpen] = React.useState(false);
 
   return (
@@ -33,8 +49,11 @@ export function CurrencySelector({ value, onChange, className, align = "start" }
       <PopoverTrigger asChild>
         <Button
           variant="outline"
+          id={id}
           role="combobox"
           aria-expanded={open}
+          aria-label={ariaLabel ?? (id || ariaLabelledBy ? undefined : "Currency")}
+          aria-labelledby={ariaLabelledBy}
           className={cn("w-full justify-between bg-secondary border-border", className)}
         >
           <span className="truncate">
@@ -42,10 +61,10 @@ export function CurrencySelector({ value, onChange, className, align = "start" }
               ? currencies.find((currency) => currency.value === value)?.label
               : "Select currency..."}
           </span>
-          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" aria-hidden="true" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-[300px] p-0" align={align}>
+      <PopoverContent className="w-[300px] p-0" align={align} aria-label="Choose currency">
         <Command>
           <CommandInput placeholder="Search currency..." />
           <CommandList>

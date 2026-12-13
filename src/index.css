@@ -325,7 +325,7 @@
   h6,
   button,
   [role="tab"],
-  [role="creator"] {
+  [data-role="creator"] {
     font-family: 'ProtoMono', monospace;
   }
 

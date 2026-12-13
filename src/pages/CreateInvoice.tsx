@@ -108,8 +108,11 @@ export default function CreateInvoice() {
   // marked sent while a field is invalid.
   const formRef = useRef<InvoiceFormHandle>(null);
   const validateForSave = async () => {
-    if (!formRef.current || (await formRef.current.validate())) return true;
-    toast.error('Fix the highlighted fields to save this invoice');
+    const form = formRef.current;
+    if (!form || (await form.validate())) return true;
+    // Name the fields, so the message (announced by the toaster's live region) says what to fix.
+    const fields = form.invalidFieldNames();
+    toast.error(`Fix the highlighted fields to save this invoice${fields.length ? `: ${fields.join(', ')}` : ''}`);
     return false;
   };
 
@@ -174,21 +177,21 @@ export default function CreateInvoice() {
           </div>
           {/* Below lg the actions are icon-only (labelled for assistive tech) so the header fits at 320 px. */}
           <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-            <Button variant="outline" size="sm" onClick={handleDownload} className="h-8 w-8 p-0 lg:h-9 lg:w-auto lg:px-3" aria-label="Download PDF">
+            <Button variant="outline" size="sm" onClick={handleDownload} className="h-8 w-8 p-0 lg:h-9 lg:w-auto lg:px-3" aria-label="Download PDF" data-testid="invoice-download-pdf">
               <Download className="w-4 h-4 lg:mr-2" aria-hidden="true" />
               <span className="hidden lg:inline">Download PDF</span>
             </Button>
-            <Button variant="outline" size="sm" onClick={handleDuplicate} className="h-8 w-8 p-0 lg:h-9 lg:w-auto lg:px-3" aria-label="Duplicate">
+            <Button variant="outline" size="sm" onClick={handleDuplicate} className="h-8 w-8 p-0 lg:h-9 lg:w-auto lg:px-3" aria-label="Duplicate" data-testid="invoice-duplicate">
               <Copy className="w-4 h-4 lg:mr-2" aria-hidden="true" />
               <span className="hidden lg:inline">Duplicate</span>
             </Button>
             {canSaveAsSent && (
-              <Button variant="outline" size="sm" onClick={() => handleSave({ status: 'sent' })} title="Save and mark as sent" className="h-8 w-8 p-0 lg:h-9 lg:w-auto lg:px-3" aria-label="Save & mark sent">
+              <Button variant="outline" size="sm" onClick={() => handleSave({ status: 'sent' })} title="Save and mark as sent" className="h-8 w-8 p-0 lg:h-9 lg:w-auto lg:px-3" aria-label="Save & mark sent" data-testid="invoice-save-sent">
                 <Send className="w-4 h-4 lg:mr-2" aria-hidden="true" />
                 <span className="hidden lg:inline">Save &amp; mark sent</span>
               </Button>
             )}
-            <Button size="sm" onClick={() => handleSave()} title={canSaveAsSent ? 'Save as draft' : undefined} className="h-8 w-8 p-0 lg:h-9 lg:w-auto lg:px-3" aria-label="Save Invoice">
+            <Button size="sm" onClick={() => handleSave()} title={canSaveAsSent ? 'Save as draft' : undefined} className="h-8 w-8 p-0 lg:h-9 lg:w-auto lg:px-3" aria-label="Save Invoice" data-testid="invoice-save">
               <Save className="w-4 h-4 lg:mr-2" aria-hidden="true" />
               <span className="hidden lg:inline">Save Invoice</span>
             </Button>
@@ -208,7 +211,7 @@ export default function CreateInvoice() {
                 <div className="mb-4 p-4 rounded-lg border border-border bg-card">
                   <div className="flex items-start gap-3">
                     <div className="w-8 h-8 rounded-md bg-primary/10 flex items-center justify-center shrink-0">
-                      <Settings className="w-4 h-4 text-primary" />
+                      <Settings className="w-4 h-4 text-primary" aria-hidden="true" />
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-foreground">Auto-fill your details</p>

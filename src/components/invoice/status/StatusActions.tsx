@@ -16,6 +16,9 @@ const ACTION_ICONS: Record<StatusAction, typeof Send> = {
 
 type StatusInvoice = Pick<Invoice, 'id' | 'invoiceNumber' | 'status' | 'sentAt'>;
 
+/** Stable test id of a status action button: invoice-mark-sent, invoice-mark-paid, invoice-void, invoice-reopen. */
+const actionTestId = (action: StatusAction) => `invoice-${action.replace('_', '-')}`;
+
 /** Row menu with the status changes that apply to this invoice (dashboard list), plus "Send by email…" when given. */
 export function StatusActionsMenu({ invoice, onSendEmail }: { invoice: StatusInvoice; onSendEmail?: () => void }) {
   const [open, setOpen] = useState(false);
@@ -31,11 +34,12 @@ export function StatusActionsMenu({ invoice, onSendEmail }: { invoice: StatusInv
           className="h-8 w-8 text-muted-foreground hover:text-foreground"
           title="Change status"
           aria-label={`Change status of ${invoice.invoiceNumber}`}
+          data-testid="invoice-status-menu"
         >
-          <ListChecks className="w-4 h-4" />
+          <ListChecks className="w-4 h-4" aria-hidden="true" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-48 p-1" onClick={(e) => e.stopPropagation()}>
+      <PopoverContent align="end" className="w-48 p-1" onClick={(e) => e.stopPropagation()} aria-label={`Actions for ${invoice.invoiceNumber}`}>
         <div role="group" aria-label={`Status actions for ${invoice.invoiceNumber}`} className="flex flex-col">
           {actions.map((action) => {
             const Icon = ACTION_ICONS[action];
@@ -43,6 +47,7 @@ export function StatusActionsMenu({ invoice, onSendEmail }: { invoice: StatusInv
               <button
                 key={action}
                 type="button"
+                data-testid={actionTestId(action)}
                 onClick={() => {
                   run(invoice, action);
                   setOpen(false);
@@ -61,6 +66,7 @@ export function StatusActionsMenu({ invoice, onSendEmail }: { invoice: StatusInv
         {onSendEmail && (
             <button
               type="button"
+              data-testid="invoice-send-email"
               onClick={() => {
                 setOpen(false);
                 onSendEmail();
@@ -94,6 +100,7 @@ export function StatusActionButtons({ invoice, className }: { invoice: StatusInv
             size="sm"
             variant={action === primary ? 'default' : 'outline'}
             onClick={() => run(invoice, action)}
+            data-testid={actionTestId(action)}
             className={cn(action === 'void' && 'text-destructive hover:text-destructive')}
           >
             <Icon className="w-4 h-4" aria-hidden="true" />

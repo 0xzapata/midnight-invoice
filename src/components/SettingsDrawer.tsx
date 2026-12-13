@@ -135,10 +135,11 @@ export function SettingsDrawer({ trigger }: SettingsDrawerProps) {
             </div>
             
             <Field>
-              <FieldLabel className="text-xs text-muted-foreground">
+              <FieldLabel htmlFor="drawerDefaultCurrency" className="text-xs text-muted-foreground">
                 Default Currency
               </FieldLabel>
               <CurrencySelector
+                id="drawerDefaultCurrency"
                 value={localSettings.currency}
                 onChange={(value) => setLocalSettings(prev => ({ ...prev, currency: value }))}
               />

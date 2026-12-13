@@ -48,6 +48,8 @@ area first.
 - `server/workspace-deletion.test.ts` — every workspace table is emptied.
 - `src/accounts/localOnly.test.tsx` — no request with cloud sync off.
 - `worker/worker.test.ts` — the built bundle, PDF text, the CSP hash.
+- `src/a11y.test.tsx` — axe-core on the main pages, landmarks, one h1, the
+  primary-action `data-testid`s.
 
 ## Rules that are easy to break
 
@@ -71,6 +73,10 @@ area first.
   `pdfFonts.ts`.
 - **UI tests**: use `fill()` from `src/test/userInput.ts` and
   `userEvent.setup({ delay: null })`; per-keystroke typing times out under load.
+- **Agents read the UI too**: name icon-only buttons after the item
+  (`aria-label="Edit INV-0001"`), give new primary actions a kebab-case
+  `data-testid` (AGENTS.md "Testing"), name popovers/dialogs, and put
+  `HumanDecisionNote` + `aria-describedby` on any new approve-style screen.
 - **Credentials**: tokens only in the `Authorization` header; never in URLs,
   logs, errors, toasts, telemetry or activity entries.
 

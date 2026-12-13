@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode, useId } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format, parseISO } from 'date-fns';
@@ -6,6 +6,7 @@ import { AlertTriangle, CheckCircle2, Clock, Globe, KeyRound, Laptop, Plug, Shie
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { PageHeader } from '@/components/PageHeader';
+import { HumanDecisionNote } from '@/components/agents/HumanDecisionNote';
 import { EnableCloudSyncCard } from '@/components/sync/CloudSyncSettings';
 import { SCOPE_INFO } from '@/components/agents/scopes';
 import { ApiError, describeError, formatWait } from '@/lib/api/errors';
@@ -166,6 +167,7 @@ function Leaving({ request, target, approved, scopes }: { request: Request; targ
 function Review({ request }: { request: Request }) {
   const queryClient = useQueryClient();
   const now = useNow();
+  const decisionId = useId();
   const [selected, setSelected] = useState<Scope[]>(request.requestedScopes);
   const [outcome, setOutcome] = useState<{ approved: boolean; target: URL | null; scopes: Scope[] } | null>(null);
   const remainingMs = Date.parse(request.expiresAt) - now;
@@ -210,7 +212,7 @@ function Review({ request }: { request: Request }) {
 
       <dl className="space-y-3 text-sm">
         <div className="flex flex-wrap items-start gap-x-2 gap-y-1">
-          <span className="mt-0.5">{redirectKind.icon}</span>
+          <span className="mt-0.5" aria-hidden="true">{redirectKind.icon}</span>
           <dt className="text-muted-foreground">Sends you back to</dt>
           <dd className="min-w-0 text-foreground">
             <span className="inline-block max-w-full break-all font-code" data-testid="redirect-display">
@@ -249,7 +251,7 @@ function Review({ request }: { request: Request }) {
         </p>
       )}
 
-      <div className="flex gap-3 border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
+      <div id={`${decisionId}-warning`} className="flex gap-3 border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
         <div className="space-y-1 text-foreground">
           <p className="font-medium">Only approve if you started this yourself, just now.</p>
@@ -286,11 +288,17 @@ function Review({ request }: { request: Request }) {
         </p>
       )}
 
+      <HumanDecisionNote id={`${decisionId}-human`} subject="app" />
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Button variant="outline" onClick={() => deny.mutate()} disabled={busy} className="text-destructive hover:text-destructive">
+        <Button variant="outline" onClick={() => deny.mutate()} disabled={busy} className="text-destructive hover:text-destructive" data-testid="consent-deny">
           {deny.isPending ? 'Denying…' : 'Deny'}
         </Button>
-        <Button onClick={() => approve.mutate()} disabled={busy || selected.length === 0}>
+        <Button
+          onClick={() => approve.mutate()}
+          disabled={busy || selected.length === 0}
+          aria-describedby={`${decisionId}-human ${decisionId}-warning`}
+          data-testid="consent-approve"
+        >
           {approve.isPending ? 'Approving…' : narrowed ? `Approve ${selected.length} of ${request.requestedScopes.length} permissions` : 'Approve'}
         </Button>
       </div>

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { InvoiceList } from '@/components/invoice/InvoiceList';
 import { useCloudStore } from '@/stores/useCloudStore';
 import type { Invoice } from '@/types/invoice';
@@ -38,6 +39,7 @@ describe('agent attribution', () => {
         ]}
         {...handlers}
       />,
+      { wrapper: MemoryRouter },
     );
     expect(screen.getByText('by Claude Desktop')).toBeInTheDocument();
     expect(screen.getByText('edited by Helper')).toBeInTheDocument();
@@ -46,7 +48,7 @@ describe('agent attribution', () => {
 
   it('marks invoices the server rejected as not synced', () => {
     useCloudStore.setState({ syncErrors: { i1: 'Your name/company is required (fromName).' } });
-    render(<InvoiceList invoices={[invoice({})]} {...handlers} />);
+    render(<InvoiceList invoices={[invoice({})]} {...handlers} />, { wrapper: MemoryRouter });
     expect(screen.getByText('Not synced')).toHaveAttribute('title', 'Not synced: Your name/company is required (fromName).');
     useCloudStore.setState({ syncErrors: {} });
   });

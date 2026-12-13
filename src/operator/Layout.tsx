@@ -84,7 +84,7 @@ export function OperatorLayout({ session }: { session: SessionResponse }) {
                   <Menu aria-hidden="true" />
                 </Button>
               </SheetTrigger>
-              <SheetContent side="left" className="flex w-72 flex-col justify-between bg-sidebar p-3">
+              <SheetContent side="left" className="flex w-72 flex-col justify-between bg-sidebar p-3" aria-describedby={undefined}>
                 <div className="space-y-6">
                   <SheetTitle className="px-3 pt-1">{brand}</SheetTitle>
                   <Nav onNavigate={() => setOpen(false)} />

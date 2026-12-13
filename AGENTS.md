@@ -191,6 +191,7 @@ Requires Bun 1.4+ and Node.js 22.22+. No `.env` is needed; see `.env.example` (a
 
 ### Testing
 Tests are co-located with components (e.g., `Component.test.tsx`) and server modules (`server/*.test.ts`). Server tests get a fresh local D1 per file from `server/test/helpers.ts` (`startD1`, `buildApp`, `connectAgent`); `worker/worker.test.ts` builds the app and runs the deployable bundle in workerd. `@cloudflare/vitest-pool-workers` is not used because it does not support Vitest 5 yet.
+Accessibility / browser agents: primary actions carry stable kebab-case `data-testid`s (`<area>-<action>`: `invoice-new`, `invoice-new-from-template`, `invoice-open|edit|duplicate|delete`, `invoice-save`, `invoice-save-sent`, `invoice-download-pdf`, `invoice-send-email`, `invoice-mark-paid|mark-sent|void|reopen`, `email-send`, `settings-save`, `consent-approve|deny`; keep them when restyling), icon-only controls need an `aria-label` that names the item, consent screens show `HumanDecisionNote` (referenced by Approve's `aria-describedby`), and `src/a11y.test.tsx` runs axe-core (`src/test/axe.ts`; contrast is not checkable in jsdom) on the main pages.
 ```bash
 bun run test
 bun run test:coverage

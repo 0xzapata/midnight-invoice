@@ -32,7 +32,7 @@ export function ClientPicker({ values, onPick }: { values: BillTo; onPick: (clie
           size="sm"
           aria-haspopup="listbox"
           aria-expanded={open}
-          aria-label={linked ? `Saved client: ${linked.name}. Change client` : 'Choose a saved client'}
+          aria-label={linked ? `Saved client: ${linked.name}. Change client` : 'Choose client from saved clients'}
           className="h-8 min-w-0 max-w-[calc(100%-6rem)] justify-between gap-1 text-xs sm:max-w-[16rem]"
         >
           <Users className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -40,7 +40,7 @@ export function ClientPicker({ values, onPick }: { values: BillTo; onPick: (clie
           <ChevronsUpDown className="h-3 w-3 shrink-0 opacity-50" aria-hidden="true" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-[min(20rem,calc(100vw-2rem))] p-0" align="end">
+      <PopoverContent className="w-[min(20rem,calc(100vw-2rem))] p-0" align="end" aria-label="Choose client">
         <Command>
           <CommandInput placeholder="Search clients…" />
           <CommandList>
