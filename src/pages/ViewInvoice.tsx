@@ -26,6 +26,7 @@ import { EmailHistory } from '@/components/invoice/email/EmailHistory';
 import { InvoiceReviewBanner } from '@/components/review/NeedsReview';
 import { useSaveAsTemplate } from '@/components/templates/useSaveAsTemplate';
 import { InvoiceHistory } from '@/components/activity/InvoiceHistory';
+import { InvoiceApprovalBanner } from '@/approvals/InvoiceApprovalBanner';
 import { RecurringOrigin } from '@/recurring/RecurringBadge';
 import { useMakeRecurring } from '@/recurring/useMakeRecurring';
 import { toast } from 'sonner';
@@ -255,6 +256,9 @@ export default function ViewInvoice() {
         <SyncIssueNotice invoice={invoice} />
         <InvoiceStatusBar invoice={invoice} />
         <InvoiceReviewBanner invoiceId={invoice.id} onEdit={handleEdit} />
+        <div className="mb-4 empty:hidden">
+          <InvoiceApprovalBanner invoiceId={invoice.id} />
+        </div>
         <EmailHistory invoice={invoice} onRetry={() => setEmailOpen(true)} />
         <InvoiceAttribution invoice={invoice} />
         <RecurringOrigin invoice={invoice} />

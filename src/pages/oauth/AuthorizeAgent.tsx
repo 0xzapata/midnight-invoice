@@ -194,6 +194,8 @@ function Review({ request }: { request: Request }) {
     setSelected((prev) => (on ? request.requestedScopes.filter((s) => s === scope || prev.includes(s)) : prev.filter((s) => s !== scope)));
   const narrowed = selected.length < request.requestedScopes.length;
   const redirectKind = REDIRECT_KIND[request.redirect.kind];
+  // Re-authorisation (e.g. an MCP scope step-up): what the connected app would get in addition.
+  const addedScopes = request.existingAgent ? request.requestedScopes.filter((s) => !request.existingAgent!.scopes.includes(s)) : [];
 
   return (
     <div className={cn(card, 'space-y-6')}>
@@ -248,6 +250,12 @@ function Review({ request }: { request: Request }) {
         <p className="border-l-2 border-border pl-3 text-sm text-muted-foreground" data-testid="existing-agent">
           This app is already connected as “<span className="text-foreground">{request.existingAgent.name}</span>”. Approving
           replaces its permissions with the ones you choose below.
+          {addedScopes.length > 0 && (
+            <span className="mt-1 block font-medium text-foreground" data-testid="added-scopes">
+              It asks for {addedScopes.length === 1 ? '1 permission' : `${addedScopes.length} permissions`} it does not have yet, marked “New”:{' '}
+              {addedScopes.map((s) => SCOPE_INFO[s].title.toLowerCase()).join(', ')}.
+            </span>
+          )}
         </p>
       )}
 
@@ -278,7 +286,7 @@ function Review({ request }: { request: Request }) {
           Untick anything you do not want to allow. You can only reduce what the app asked for.
         </p>
         {request.requestedScopes.map((scope) => (
-          <ScopeChoice key={scope} scope={scope} checked={selected.includes(scope)} onChange={(on) => toggle(scope, on)} />
+          <ScopeChoice key={scope} scope={scope} checked={selected.includes(scope)} onChange={(on) => toggle(scope, on)} isNew={addedScopes.includes(scope)} />
         ))}
       </fieldset>
 

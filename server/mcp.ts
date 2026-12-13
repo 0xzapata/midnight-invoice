@@ -20,6 +20,7 @@ import {
   WebStandardStreamableHTTPServerTransport,
   type AuthInfo,
   type CallToolResult,
+  type ScopeChallengeHandler,
 } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Scope } from '../shared/api';
@@ -38,6 +39,9 @@ import { registerStatusTools, statusListFilters } from './mcpStatusTools';
 import { registerEmailTools } from './mcpEmailTools';
 import { registerActivityTools } from './mcpActivity';
 import { registerRecurringTools } from './recurring/mcp';
+import { approvalRetry, pendingToolResult, registerApprovalTools, requestApprovalArg, type ToolCallContext } from './approvals/mcp';
+import { patchSettings } from './services/settings';
+import { isApprovalPending } from './approvals/pending';
 import { MCP_TOOL_NAMES } from './mcpToolNames';
 import type { ActivityRequest } from './services/activity';
 import { downloadInvoicePdf } from './services/invoicePdf';
@@ -130,7 +134,7 @@ interface McpRequestEnv {
 function buildServer(deps: AppDeps, repo: Repository, env: McpRequestEnv): McpServer {
   const { principal, baseUrl } = env;
   // One server per request; `activity.tool` is set per tool call for the activity log.
-  const ctx: invoices.ServiceContext = { repo, deps, principal, activity: env.activity ? { ...env.activity, source: 'mcp' } : undefined };
+  const ctx: invoices.ServiceContext = { repo, deps, principal, activity: env.activity ? { ...env.activity, source: 'mcp' } : undefined, appUrl: baseUrl };
   const server = new McpServer(MCP_SERVER_INFO, {
     instructions:
       'Midnight Invoice: create, read, update and delete invoices in the workspace that approved this agent. ' +
@@ -138,31 +142,39 @@ function buildServer(deps: AppDeps, repo: Repository, env: McpRequestEnv): McpSe
       'To invoice a saved client, find it with list_clients and pass its id as clientId instead of typing its details. ' +
       'When the user mentions an invoice template or a recurring invoice, find it with list_templates and use create_invoice_from_template. ' +
       'To bill something automatically every week, month, quarter or year, set up a recurring schedule (list_recurring, create_recurring) after confirming cadence, start date and time zone with the user. ' +
+      'Some actions are the user’s decision (emailing an address or sender details an agent wrote, changing sender settings, automatic recurring email, more permissions): such a call does nothing and returns status "pending_approval" with an approvalUrl — tell the user, and check the outcome later with get_approval instead of repeating the call. ' +
       'Only tools allowed by your scopes are listed.',
   });
 
   const tool = <S extends z.ZodObject>(
     name: string,
-    scope: Scope,
-    config: { title: string; description: string; inputSchema: S; annotations: Record<string, boolean> },
+    scope: Scope | null,
+    config: { title: string; description: string; inputSchema: S; annotations: Record<string, boolean>; scopeChallenge?: ScopeChallengeHandler },
     run: (args: z.infer<S>) => Promise<CallToolResult>,
   ) => {
     MCP_TOOL_NAMES.add(name);
-    if (!hasScope(principal, scope)) return; // hidden from tools/list, unknown on tools/call
+    if (scope && !hasScope(principal, scope)) return; // hidden from tools/list, unknown on tools/call
     server.registerTool(
       name,
       {
         title: config.title,
-        description: `${config.description} Requires scope ${scope}.`,
+        description: scope ? `${config.description} Requires scope ${scope}.` : config.description,
         inputSchema: config.inputSchema,
         annotations: { title: config.title, openWorldHint: false, ...config.annotations },
+        ...(config.scopeChallenge ? { scopeChallenge: config.scopeChallenge } : {}),
       },
-      (async (args: z.infer<S>) => {
+      (async (args: z.infer<S>, call?: ToolCallContext) => {
         try {
-          requireScope(principal, scope);
+          if (scope) requireScope(principal, scope);
           if (ctx.activity) ctx.activity.tool = name;
+          // `request_approval: false` (tools that may need the user): answer with the error instead of an approval request.
+          ctx.requestApproval = (args as { request_approval?: unknown }).request_approval !== false;
+          // The retry of a URL-elicitation round trip: report the request's state, never re-run the action (approvals.ts).
+          const retried = await approvalRetry(ctx, call);
+          if (retried) return retried;
           return await run(args);
         } catch (error) {
+          if (isApprovalPending(error)) return pendingToolResult(error.response, call);
           return toolError(error, deps);
         }
       }) as never,
@@ -266,6 +278,30 @@ function buildServer(deps: AppDeps, repo: Repository, env: McpRequestEnv): McpSe
   );
 
   tool(
+    'update_settings',
+    'settings:write',
+    {
+      title: 'Update default settings',
+      description:
+        'Change some default settings; omitted fields are kept. currency, taxRate and notes change directly. ' +
+        'Changes to fromName, fromEmail, fromAddress or paymentDetails (who invoices come from and where clients pay) are only proposed: nothing changes and you get status "pending_approval" with an approvalUrl for the user. ' +
+        'Existing invoices never change.',
+      inputSchema: z.object({
+        fromName: z.string().max(LIMITS.shortText).optional().describe('Sender name/company (needs the user’s approval).'),
+        fromEmail: z.string().max(LIMITS.email).optional().describe('Sender email (needs the user’s approval).'),
+        fromAddress: z.string().max(LIMITS.address).optional().describe('Sender address (needs the user’s approval).'),
+        paymentDetails: z.string().max(LIMITS.longText).optional().describe('Payment instructions (needs the user’s approval).'),
+        notes: z.string().max(LIMITS.longText).optional().describe('Default notes for new invoices.'),
+        taxRate: z.number().min(0).max(100).optional().describe('Default tax rate in percent (0-100).'),
+        currency: z.string().max(8).optional().describe('Default ISO 4217 currency code, e.g. EUR.'),
+        request_approval: requestApprovalArg,
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ request_approval: _ask, ...changes }) => json(await patchSettings(ctx, changes)),
+  );
+
+  tool(
     'get_invoice_pdf',
     'invoices:read',
     {
@@ -306,6 +342,7 @@ function buildServer(deps: AppDeps, repo: Repository, env: McpRequestEnv): McpSe
   registerEmailTools(tool, ctx);
   registerActivityTools(tool, ctx);
   registerRecurringTools(tool, ctx);
+  registerApprovalTools(tool, ctx);
 
   return server;
 }

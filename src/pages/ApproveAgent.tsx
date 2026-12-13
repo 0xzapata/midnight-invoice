@@ -179,7 +179,8 @@ function ErrorState({ error, onReset }: { error: unknown; onReset: () => void })
   );
 }
 
-export function ScopeChoice({ scope, checked, onChange }: { scope: Scope; checked: boolean; onChange: (checked: boolean) => void }) {
+/** `isNew`: a permission the app does not have yet (re-authorisation of a connected app). */
+export function ScopeChoice({ scope, checked, onChange, isNew }: { scope: Scope; checked: boolean; onChange: (checked: boolean) => void; isNew?: boolean }) {
   const id = useId();
   const info = SCOPE_INFO[scope];
   return (
@@ -196,6 +197,11 @@ export function ScopeChoice({ scope, checked, onChange }: { scope: Scope; checke
         <label htmlFor={id} className="flex cursor-pointer flex-wrap items-center gap-2 text-sm font-medium text-foreground">
           {info.title}
           <code className="font-code text-[11px] font-normal text-muted-foreground">{scope}</code>
+          {isNew && (
+            <span className="border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-primary" data-testid="scope-new">
+              New
+            </span>
+          )}
           {info.sensitive && (
             <span className="border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-destructive">
               {info.sensitiveLabel ?? 'Destructive'}

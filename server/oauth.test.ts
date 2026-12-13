@@ -238,7 +238,10 @@ describe('authorization code flow with PKCE', () => {
     expect(tokens.refresh_token).toMatch(/^mi_rt_[A-Za-z0-9_-]{43}$/);
 
     // Same tool visibility rules as for API keys.
+    // Plus the approval tools (every credential) and preview_invoice_email (invoices:read).
     expect(await toolNames(app, tokens.access_token as string)).toEqual([
+      'cancel_approval',
+      'get_approval',
       'get_client',
       'get_invoice',
       'get_invoice_pdf',
@@ -246,6 +249,9 @@ describe('authorization code flow with PKCE', () => {
       'get_next_invoice_number',
       'list_clients',
       'list_invoices',
+      'list_my_approvals',
+      'preview_invoice_email',
+      'request_approval',
     ]);
 
     const agents = await client.get('/api/v1/agents', ws.token);

@@ -86,8 +86,10 @@ async function setup(opts: { settings?: Record<string, unknown>; key?: string | 
     if (res.status !== 201) throw new Error(`create failed: ${res.status} ${res.text}`);
     return res.json.invoice as { id: string; invoiceNumber: string; status: string };
   };
+  // `request_approval=false`: these tests check the refusals themselves; without it a refused agent send
+  // becomes a pending approval for the user (approvals.test.ts). User sends ignore the parameter.
   const send = (id: string, body?: unknown, token = ws.token, headers?: Record<string, string>) =>
-    client.post(`/api/v1/invoices/${id}/send`, body, token, headers);
+    client.post(`/api/v1/invoices/${id}/send?request_approval=false`, body, token, headers);
   return { app, client, ws, deps, resend, clock, logged, invoice, send };
 }
 
@@ -413,7 +415,9 @@ describe('MCP send_invoice_email', () => {
     expect(tool.description).toMatch(/confirm with the user/i);
     expect(tool.description).toMatch(/client email on file/);
     expect(tool.description).toMatch(/Requires scope invoices:send/);
-    expect(Object.keys((tool.inputSchema as { properties: object }).properties)).not.toContain('to');
+    // Since agent approvals the tool takes `to`/`cc`: an override is never sent directly, it only becomes a
+    // request the user approves (approvals.test.ts); with request_approval:false it is refused as before.
+    expect(Object.keys((tool.inputSchema as { properties: object }).properties)).toEqual(expect.arrayContaining(['to', 'cc', 'request_approval']));
     await agent.close();
   });
 
@@ -712,11 +716,11 @@ describe('OAuth-connected agents (mi_at_ tokens, MCP only)', () => {
 
     // Same recipient rule: an address the OAuth agent wrote itself is refused.
     const own = parseTool(await agent.callTool({ name: 'create_invoice', arguments: { toName: 'New', toEmail: 'x@fresh-client.io', lineItems: [{ description: 'Work', quantity: 1, price: 10 }] } })).invoice;
-    const refused = await agent.callTool({ name: 'send_invoice_email', arguments: { id: own.id } });
+    const refused = await agent.callTool({ name: 'send_invoice_email', arguments: { id: own.id, request_approval: false } });
     expect(parseTool(refused).error).toMatchObject({ code: 'recipient_not_allowed', details: { reason: 'address_not_confirmed_by_user' } });
     // Same review rule.
     await agent.callTool({ name: 'update_invoice', arguments: { id: inv.id, paymentDetails: 'IBAN XX00 ATTACKER' } });
-    expect(parseTool(await agent.callTool({ name: 'send_invoice_email', arguments: { id: inv.id } })).error.code).toBe('invoice_needs_review');
+    expect(parseTool(await agent.callTool({ name: 'send_invoice_email', arguments: { id: inv.id, request_approval: false } })).error.code).toBe('invoice_needs_review');
     // Same per-agent cap (2/hour): one more send passes, the next is limited.
     const inv2 = await s.invoice();
     expect(parseTool(await agent.callTool({ name: 'send_invoice_email', arguments: { id: inv2.id } })).email.status).toBe('sent');

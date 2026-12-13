@@ -20,6 +20,8 @@ import Templates from '@/pages/Templates';
 import Recurring from '@/pages/Recurring';
 import Agents from '@/pages/Agents';
 import Activity from '@/pages/Activity';
+import Approvals from '@/pages/Approvals';
+import { installFakeApprovals } from '@/test/fakeApprovals';
 import ApproveAgent from '@/pages/ApproveAgent';
 import AuthorizeAgent from '@/pages/oauth/AuthorizeAgent';
 import NotFound from '@/pages/NotFound';
@@ -85,6 +87,7 @@ const ROUTES: Array<[path: string, element: ReactElement]> = [
   ['/agents/approve', <ApproveAgent />],
   ['/agents/authorize', <AuthorizeAgent />],
   ['/activity', <Activity />],
+  ['/approvals', <Approvals />],
   ['*', <NotFound />],
 ];
 
@@ -243,7 +246,7 @@ describe('accessibility of the main pages (axe-core)', () => {
   });
 
   it('recurring, agents and activity with cloud sync off', async () => {
-    for (const url of ['/recurring', '/agents', '/activity']) {
+    for (const url of ['/recurring', '/agents', '/activity', '/approvals']) {
       const view = renderAt(url);
       expectPageStructure();
       expect(await axeViolations(), url).toEqual([]);
@@ -297,6 +300,32 @@ describe('accessibility of the main pages (axe-core)', () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it('approvals: pending requests with a diff, and a person must decide', async () => {
+    const approvals = installFakeApprovals(fake);
+    approvals.add({
+      kind: 'settings.update',
+      summary: 'Change the default payment details',
+      reasons: ['sender_settings'],
+      note: 'As discussed <b>today</b>',
+      preview: { problem: null, settings: [{ field: 'paymentDetails', current: 'IBAN OLD', proposed: 'IBAN NEW' }] },
+    });
+    approvals.add({
+      kind: 'scope.grant',
+      summary: 'Give Claude Desktop more permissions: invoices:send',
+      reasons: ['more_permissions'],
+      payload: { scopes: ['invoices:send'] },
+      preview: { problem: null, scopes: { current: ['invoices:read'], added: ['invoices:send'] } },
+    });
+    connect();
+    renderAt('/approvals');
+    await screen.findAllByTestId('approval-approve');
+    expectPageStructure();
+    for (const approve of screen.getAllByTestId('approval-approve')) expect(approve).toHaveAccessibleDescription(/A person must make this decision.*an agent’s request/);
+    expect(screen.getAllByTestId('approval-deny')[0]).toHaveAccessibleName('Deny');
+    expect(screen.getByTestId('approval-note')).toHaveTextContent('As discussed <b>today</b>');
+    expect(await axeViolations()).toEqual([]);
+  });
+
   it('404 page', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     renderAt('/nope');
@@ -318,6 +347,7 @@ describe('document title per route', () => {
     expect(pageTitle('/invoice/x', '')).toBe('Invoice');
     expect(pageTitle('/agents/approve', '?code=X')).toBe('Approve agent');
     expect(pageTitle('/agents', '')).toBe('Agents');
+    expect(pageTitle('/approvals', '?id=x')).toBe('Approvals');
     expect(pageTitle('/does-not-exist', '')).toBe('Page not found');
   });
 });

@@ -182,12 +182,13 @@ export const emailOpenApiPaths: Record<string, Json> = {
       description:
         'Sends the invoice to its toEmail with the PDF attached. From is the server’s sending address with the sender name as display name; Reply-To is the invoice fromEmail. ' +
         'A draft becomes sent; sent/paid invoices are resent unchanged; void invoices are refused (409). ' +
-        'Agents may only email the invoice toEmail, and only an address the user entered themselves (403 recipient_not_allowed). ' +
+        'An agent’s email goes out directly only to the invoice toEmail when the user entered that address, with sender details the user entered or approved. Otherwise (another recipient or cc, an address or sender details an agent wrote) nothing is sent and the answer is 202 pending_approval: the user approves or denies it in the app (GET /approvals/{approvalId}); with request_approval=false the answer is the 403 instead (recipient_not_allowed / invoice_needs_review, details.next). ' +
         'Limits (every recipient, to + cc, counts): per-invoice cooldown, per-workspace (lower for new workspaces), per-agent and per-IP hourly/daily caps and a site-wide daily cap (429 with details.reason and Retry-After). By default only workspaces owned by a signed-in account may send (403 account_required_for_email). ' +
         'Send an Idempotency-Key to make retries safe.',
       ...scoped('invoices:send'),
       parameters: [
         idParam,
+        { name: 'request_approval', in: 'query', required: false, description: 'Agents: false → the 403 instead of an approval request', schema: { type: 'string', enum: ['true', 'false'] } },
         {
           name: 'Idempotency-Key',
           in: 'header',
@@ -199,6 +200,7 @@ export const emailOpenApiPaths: Record<string, Json> = {
       requestBody: { required: false, content: jsonContent(ref('SendInvoiceEmailRequest')) },
       responses: {
         200: { description: 'Sent (or replayed)', headers: { ETag: { schema: str(), description: 'Quoted invoice revision' } }, content: jsonContent(ref('SendInvoiceEmailResponse')) },
+        202: { description: 'Agents: held for the user’s approval; nothing was sent', content: jsonContent(ref('PendingApproval')) },
         400: err('Invalid request or undeliverable address (validation_failed)'),
         401: err('Missing or invalid bearer token'),
         403: err('insufficient_scope, recipient_not_allowed (agent recipient rules), invoice_needs_review (sender details the user has not entered or approved) or account_required_for_email (the server only sends for workspaces owned by a signed-in account)'),

@@ -19,6 +19,11 @@ export const SCOPE_INFO: Record<Scope, { title: string; allows: string; sensitiv
     title: 'Read your default details',
     allows: 'See your default name, email, address, payment details, notes, tax rate and currency, used to prefill invoices.',
   },
+  'settings:write': {
+    title: 'Change your default tax rate, currency and notes',
+    allows: 'Change the default currency, tax rate and notes used for new invoices.',
+    note: 'It can only propose changes to your name, email, address or payment details: you approve or deny each one in the app.',
+  },
   'clients:read': {
     title: 'View your clients',
     allows: 'See your saved clients (names, emails, addresses, default terms and private notes) and bill invoices to them.',
@@ -54,7 +59,7 @@ export const SCOPE_INFO: Record<Scope, { title: string; allows: string; sensitiv
     title: 'Set up and manage recurring invoices',
     allows:
       'Create, change, pause, resume, run and delete schedules that generate invoices from your templates automatically. Generated invoices are drafts, or marked as sent if the agent sets it up that way; together with “Create and edit invoices” and “View your invoice templates”.',
-    note: 'It can never turn on automatic emailing to your clients: only you can, in the app.',
+    note: 'It can never turn on automatic emailing to your clients by itself: it can only ask, and you approve or deny it in the app.',
   },
 };
 
@@ -63,6 +68,7 @@ export const SCOPE_SHORT: Record<Scope, string> = {
   'invoices:write': 'Create & edit',
   'invoices:delete': 'Delete',
   'settings:read': 'Read defaults',
+  'settings:write': 'Change defaults',
   'clients:read': 'View clients',
   'clients:write': 'Edit clients',
   'templates:read': 'View templates',

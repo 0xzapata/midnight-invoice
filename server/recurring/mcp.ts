@@ -7,6 +7,7 @@ import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { RECURRING_LIMITS } from '../../shared/recurring';
 import type { ToolRegistrar } from '../mcpClients';
+import { requestApprovalArg } from '../approvals/mcp';
 import { isoDate } from '../schemas';
 import type { ServiceContext } from '../services/invoices';
 import { RECURRING_FIELDS } from './schemas';
@@ -32,7 +33,8 @@ const DOCS: Record<string, string> = {
   endDate: 'Last possible run date (inclusive), YYYY-MM-DD, or null for no end date.',
   maxOccurrences: `Stop after this many invoices (1-${RECURRING_LIMITS.maxOccurrences}), or null for no limit.`,
   autoAction:
-    'What happens to each generated invoice: "draft" (default; the user reviews and sends it) or "mark_sent" (marked sent on its run date). "send_email" can only be chosen by the user in the app, never by an agent.',
+    'What happens to each generated invoice: "draft" (default; the user reviews and sends it) or "mark_sent" (marked sent on its run date). ' +
+    '"send_email" (emailed to the client every period) is the user’s decision: with invoices:send, choosing it (or changing, resuming or running such a schedule) only creates an approval request (status "pending_approval") the user approves or denies in the app.',
   overrides: 'Optional values that win over the template: notes (may use placeholders such as {{month_name}}) and taxRate (percent); null = the template’s.',
 };
 
@@ -103,10 +105,10 @@ export function registerRecurringTools(tool: ToolRegistrar, ctx: ServiceContext)
         `Set up a schedule that generates an invoice from a template automatically every period (as drafts unless autoAction is "mark_sent"). ${CONFIRM} ` +
         'Find the template with list_templates (and the client with list_clients). Then show the user the result’s summary and nextRunDate, or preview_recurring. ' +
         'Also requires invoices:write and templates:read (plus clients:read with clientId).',
-      inputSchema: z.object(createShape),
+      inputSchema: z.object({ ...createShape, request_approval: requestApprovalArg }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
-    async (args) => json({ recurring: await recurring.createRecurring(ctx, args) }),
+    async ({ request_approval: _ask, ...args }) => json({ recurring: await recurring.createRecurring(ctx, args) }),
   );
 
   tool(
@@ -117,7 +119,7 @@ export function registerRecurringTools(tool: ToolRegistrar, ctx: ServiceContext)
       description:
         `Change some fields of a recurring schedule; omitted fields are kept. Changing frequency, startDate or timezone recomputes the next run date from today. ${CONFIRM} ` +
         'Invoices already generated never change. Also requires invoices:write and templates:read (plus clients:read with clientId).',
-      inputSchema: z.object({ id: z.string().describe('Recurring schedule id (UUID).'), expected_revision: revision, ...describe(createShape) }).partial({
+      inputSchema: z.object({ id: z.string().describe('Recurring schedule id (UUID).'), expected_revision: revision, ...describe(createShape), request_approval: requestApprovalArg }).partial({
         name: true,
         templateId: true,
         frequency: true,
@@ -125,7 +127,7 @@ export function registerRecurringTools(tool: ToolRegistrar, ctx: ServiceContext)
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     },
-    async ({ id, expected_revision, ...patch }) => json({ recurring: await recurring.patchRecurring(ctx, id, patch, { ifMatch: expected_revision }) }),
+    async ({ id, expected_revision, request_approval: _ask, ...patch }) => json({ recurring: await recurring.patchRecurring(ctx, id, patch, { ifMatch: expected_revision }) }),
   );
 
   tool(
@@ -148,7 +150,7 @@ export function registerRecurringTools(tool: ToolRegistrar, ctx: ServiceContext)
       description:
         'Resume a paused schedule. Periods missed while paused are skipped, except the most recent one, which is generated next (tell the user which date that is). ' +
         'Also requires invoices:write and templates:read.',
-      inputSchema: idInput,
+      inputSchema: idInput.extend({ request_approval: requestApprovalArg }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
     async ({ id }) => json({ recurring: await recurring.resumeRecurring(ctx, id) }),
@@ -162,7 +164,7 @@ export function registerRecurringTools(tool: ToolRegistrar, ctx: ServiceContext)
       description:
         'Generate the schedule’s next invoice now instead of waiting for its run date (the invoice is dated with that run date). Pass period = the schedule’s nextRunDate: ' +
         'retrying with the same period returns the invoice already generated instead of generating the following one. Ask the user first. Also requires invoices:write and templates:read.',
-      inputSchema: idInput.extend({ period: isoDate.optional().describe('The run date to generate (the schedule’s nextRunDate), YYYY-MM-DD.') }),
+      inputSchema: idInput.extend({ period: isoDate.optional().describe('The run date to generate (the schedule’s nextRunDate), YYYY-MM-DD.'), request_approval: requestApprovalArg }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
     async ({ id, period }) => json(await recurring.runRecurringNow(ctx, id, period ? { period } : {})),

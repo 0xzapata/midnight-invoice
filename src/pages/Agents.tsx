@@ -2,7 +2,7 @@ import { useId, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format, formatDistanceToNow, parseISO } from 'date-fns';
-import { Bot, ChevronRight, History, Plug, Trash2 } from 'lucide-react';
+import { Bot, ChevronRight, Hand, History, Plug, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -27,6 +27,7 @@ import { SCOPE_INFO, SCOPE_SHORT } from '@/components/agents/scopes';
 import { api } from '@/lib/api';
 import { describeError } from '@/lib/api/errors';
 import { useCloudEnabled } from '@/stores/useCloudStore';
+import { usePendingApprovals } from '@/approvals/api';
 import { cn } from '@/lib/utils';
 import { formatUserCode, normalizeUserCode } from '../../shared/user-code';
 import { API_BASE_PATH, MCP_PATH, SCOPES, type AgentSummary } from '../../shared/api';
@@ -333,6 +334,19 @@ export function ConnectAgentHelp({ origin = window.location.origin }: { origin?:
 }
 
 /** `/agents`: connected agents, revocation and how to connect a new one. */
+/** What agents asked you to approve (count of open requests). */
+function ApprovalsLink() {
+  const pending = usePendingApprovals().data?.pendingCount ?? 0;
+  return (
+    <Button variant={pending > 0 ? 'default' : 'outline'} size="sm" asChild className="font-mono">
+      <Link to="/approvals">
+        <Hand className="h-4 w-4" aria-hidden="true" />
+        {pending > 0 ? `Approvals (${pending} waiting)` : 'Approvals'}
+      </Link>
+    </Button>
+  );
+}
+
 export default function Agents() {
   const enabled = useCloudEnabled();
   return (
@@ -356,12 +370,15 @@ export default function Agents() {
                 <h3 id="agents-connected" className="text-lg font-semibold text-foreground">
                   Connected agents
                 </h3>
-                <Button variant="outline" size="sm" asChild className="font-mono">
-                  <Link to="/activity">
-                    <History className="h-4 w-4" aria-hidden="true" />
-                    Activity log
-                  </Link>
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <ApprovalsLink />
+                  <Button variant="outline" size="sm" asChild className="font-mono">
+                    <Link to="/activity">
+                      <History className="h-4 w-4" aria-hidden="true" />
+                      Activity log
+                    </Link>
+                  </Button>
+                </div>
               </div>
               <AgentList />
               <CodeForm />

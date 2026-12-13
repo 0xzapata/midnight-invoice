@@ -56,7 +56,8 @@ afterEach(async () => {
 });
 
 describe('consent screens', () => {
-  const NOTE = 'It can never turn on automatic emailing to your clients: only you can, in the app.';
+  // Since agent approvals an agent may ask for automatic emailing; the user still decides (src/components/agents/scopes.ts).
+  const NOTE = 'It can never turn on automatic emailing to your clients by itself: it can only ask, and you approve or deny it in the app.';
 
   it('device flow: describes the recurring scopes and that only the user can enable auto-email', async () => {
     fake.use((req) =>

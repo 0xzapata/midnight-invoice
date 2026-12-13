@@ -41,6 +41,7 @@ import { emailPeriodInvoice } from './emailSend';
 import { reviewInvoice } from '../services/review';
 import { requireSendingAccount } from '../services/invoiceEmail';
 import type { ScheduleRow, StoredScheduleData } from './repository';
+import { requestRecurringApproval, type RecurringAsk } from '../approvals/recurring';
 import { recurringInputSchema, recurringPatchSchema, runNowSchema, type RecurringInputParsed } from './schemas';
 
 export const CURRENT_SCHEDULE_VERSION = 1;
@@ -109,14 +110,29 @@ async function requireActivation(ctx: ServiceContext, cfg: Pick<StoredScheduleDa
  * template or client changes) a client whose email address the user entered
  * themselves, so an unattended send can never go to an address an agent wrote.
  */
-async function guardAutoEmail(ctx: ServiceContext, next: StoredScheduleData, current?: StoredScheduleData): Promise<void> {
+async function guardAutoEmail(ctx: ServiceContext, next: StoredScheduleData, current?: StoredScheduleData, ask?: () => Promise<RecurringAsk | null>): Promise<void> {
   const p = ctx.principal;
-  if (p.type === 'agent' && (next.autoAction === 'send_email' || current?.autoAction === 'send_email')) {
-    throw errors.forbidden(
+  const agentTouches = p.type === 'agent' && (next.autoAction === 'send_email' || current?.autoAction === 'send_email');
+  // An agent with invoices:send may ask the user instead (server/approvals kind recurring.auto_email); the user's own checks below still run first.
+  const asking = agentTouches && !!ask && ctx.requestApproval !== false && hasScope(p, 'invoices:send');
+  if (agentTouches && !asking) {
+    throw new ApiError(
+      403,
+      'forbidden',
       'Only the user can set up or change a schedule that emails invoices automatically (autoAction "send_email"). Agents can create schedules that make drafts ("draft") or mark invoices sent ("mark_sent"); ask the user to turn on emailing in the app.',
+      { next: 'With the invoices:send permission, call again without request_approval=false: the user then approves or denies it in the app.' },
     );
   }
-  if (next.autoAction !== 'send_email') return;
+  if (next.autoAction === 'send_email') await checkAutoEmailReady(ctx, next, current);
+  if (asking) {
+    const request = await ask!();
+    if (!request) return;
+    await requestRecurringApproval(ctx, request);
+  }
+}
+
+async function checkAutoEmailReady(ctx: ServiceContext, next: StoredScheduleData, current?: StoredScheduleData): Promise<void> {
+  const p = ctx.principal;
   requireScope(p, 'invoices:send');
   const enabling = current?.autoAction !== 'send_email';
   if (enabling) {
@@ -189,6 +205,12 @@ function toStored(input: RecurringInputParsed, current?: StoredScheduleData): St
 
 const todayIn = (ctx: ServiceContext, tz: string) => localDateIn(ctx.deps.clock(), tz);
 
+/** A request body as stored in an approval request (no body id, no undefined members). */
+const withoutId = (input: object): NonNullable<RecurringAsk['payload']['config']> => {
+  const { id: _id, ...rest } = input as Record<string, unknown>;
+  return JSON.parse(JSON.stringify(rest)) as NonNullable<RecurringAsk['payload']['config']>;
+};
+
 /** Status and next run date after a configuration change (see the module comment). */
 function scheduleState(ctx: ServiceContext, cfg: StoredScheduleData, row?: ScheduleRow, createStatus: 'active' | 'paused' = 'active') {
   const today = todayIn(ctx, cfg.timezone);
@@ -259,7 +281,10 @@ export async function createRecurring(ctx: ServiceContext, body: unknown): Promi
   const cfg = toStored(input);
   if (input.status !== 'paused') await requireActivation(ctx, cfg);
   else requireScope(ctx.principal, 'templates:read');
-  await guardAutoEmail(ctx, cfg);
+  await guardAutoEmail(ctx, cfg, undefined, async () => {
+    await checkRefs(ctx, cfg);
+    return { name: cfg.name, payload: { op: 'create', config: withoutId(input) } };
+  });
   await checkRefs(ctx, cfg);
   const id = ctx.deps.ids.uuid();
   const state = scheduleState(ctx, cfg, undefined, input.status ?? 'active');
@@ -305,7 +330,11 @@ export async function putRecurring(ctx: ServiceContext, rawId: string, body: unk
   const current = configOf(row);
   const cfg = toStored(input, current);
   await requireActivation(ctx, cfg);
-  await guardAutoEmail(ctx, cfg, current);
+  await guardAutoEmail(ctx, cfg, current, async () => {
+    if (changedFields(current, cfg).length === 0) return null;
+    await checkRefs(ctx, cfg, current);
+    return { name: current.name, payload: { op: 'update', scheduleId: row.id, revision: row.revision, replace: true, config: withoutId(input) } };
+  });
   await checkRefs(ctx, cfg, current);
   return writeConfig(ctx, row, cfg);
 }
@@ -329,7 +358,11 @@ export async function patchRecurring(ctx: ServiceContext, rawId: string, body: u
   }
   if (cfg.endDate && cfg.endDate < cfg.startDate) throw errors.validation([{ path: 'endDate', message: 'The end date must be on or after the start date' }]);
   await requireActivation(ctx, cfg);
-  await guardAutoEmail(ctx, cfg, current);
+  await guardAutoEmail(ctx, cfg, current, async () => {
+    if (changedFields(current, cfg).length === 0) return null;
+    await checkRefs(ctx, cfg, current);
+    return { name: current.name, payload: { op: 'update', scheduleId: row.id, revision: row.revision, config: withoutId(patch) } };
+  });
   await checkRefs(ctx, cfg, current);
   return writeConfig(ctx, row, cfg);
 }
@@ -380,7 +413,11 @@ export async function resumeRecurring(ctx: ServiceContext, rawId: string, pre: {
   checkIfMatch(pre, row);
   const cfg = configOf(row);
   await requireActivation(ctx, cfg);
-  await guardAutoEmail(ctx, cfg, cfg);
+  await guardAutoEmail(ctx, cfg, cfg, async () => {
+    // Nothing to ask for: already running (no-op), or ended (the conflict below).
+    if (row.status !== 'paused') return null;
+    return { name: cfg.name, payload: { op: 'resume', scheduleId: row.id, revision: row.revision } };
+  });
   if (row.status === 'active') return toApiRecurring(row);
   if (row.status === 'ended') throw errors.conflict('This schedule has ended. Change its end date or number of invoices to continue it.', { status: row.status });
   const today = todayIn(ctx, cfg.timezone);
@@ -429,7 +466,7 @@ export async function runRecurringNow(ctx: ServiceContext, rawId: string, body: 
   const row = await loadLive(ctx, rawId);
   const cfg = configOf(row);
   await requireActivation(ctx, cfg);
-  await guardAutoEmail(ctx, cfg, cfg);
+  await guardAutoEmail(ctx, cfg, cfg, async () => ({ name: cfg.name, payload: { op: 'run_now', scheduleId: row.id, period: req.period ?? row.next_run_date ?? undefined } }));
   const repo = recurringRepo(ctx.deps);
   const loadInvoice = async (id: string | null) => {
     if (!id) return null;
@@ -511,6 +548,14 @@ export async function previewRecurring(ctx: ServiceContext, rawId: string, count
  * must review on the invoice page).
  */
 export async function approveRecurringEmail(ctx: ServiceContext, rawId: string): Promise<ApproveRecurringEmailResponse> {
+  const p = ctx.principal;
+  if (p.type === 'agent' && ctx.requestApproval !== false && hasScope(p, 'recurring:write') && hasScope(p, 'invoices:send')) {
+    // An agent cannot approve; it may ask the user to (server/approvals kind recurring.auto_email).
+    const row = await loadLive(ctx, rawId);
+    const cfg = configOf(row);
+    if (cfg.autoAction !== 'send_email') throw errors.conflict('This schedule does not email invoices automatically; there is nothing to approve.', { autoAction: cfg.autoAction });
+    await requestRecurringApproval(ctx, { name: cfg.name, payload: { op: 'approve_email', scheduleId: row.id } });
+  }
   requireUser(ctx.principal);
   const row = await loadLive(ctx, rawId);
   const cfg = configOf(row);

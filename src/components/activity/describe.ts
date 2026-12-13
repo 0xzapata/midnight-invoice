@@ -362,11 +362,42 @@ export function describeEntry(entry: ActivityEntry): DescribedEntry {
       parts = ['disabled your account on behalf of the site operator; its devices were signed out'];
       targetLabel = null;
       break;
+    case 'approval.requested':
+      parts = ['asked for your approval: ', { target: true }];
+      break;
+    case 'approval.approved':
+      parts = ['approved the request ', { target: true }];
+      if (c.approval?.requestedBy) details.push(`Requested by ${c.approval.requestedBy}`);
+      break;
+    case 'approval.denied':
+      parts = ['denied the request ', { target: true }];
+      if (c.approval?.requestedBy) details.push(`Requested by ${c.approval.requestedBy}`);
+      break;
+    case 'approval.failed':
+      parts = ['approved the request ', { target: true }, ', but it could not be carried out'];
+      if (c.reason) details.push(`Because: ${EMAIL_REASONS[c.reason] ?? c.reason.replace(/_/g, ' ')}`);
+      break;
+    case 'approval.expired':
+      parts = ['marked the request ', { target: true }, ' as expired (nobody decided within 7 days)'];
+      break;
+    case 'approval.cancelled':
+      parts = ['cancelled the request ', { target: true }];
+      break;
+    case 'agent.scopes_granted': {
+      parts = ['gave ', { target: true }, ' more permissions'];
+      const before = (c.previousScopes ?? []).map((s) => SCOPE_SHORT[s] ?? s);
+      details.length = 0;
+      if (scopes.length) details.push(`Added: ${scopes.join(', ')}`);
+      details.push(`Before: ${before.length ? before.join(', ') : 'none'}`);
+      break;
+    }
     default:
       parts = entry.entity ? [`${entry.action} on `, { target: true }] : [entry.action];
   }
+  // An action carried out on the user's approval names the agent that asked for it.
+  if (c.approval?.requestedBy && !entry.action.startsWith('approval.')) details.push(`Requested by ${c.approval.requestedBy}, approved by you`);
   if (parts.some((p) => typeof p !== 'string') && !targetLabel) {
-    targetLabel = entry.entity?.type === 'invoice' ? 'an invoice' : entry.entity?.type === 'client' ? 'a client' : entry.entity?.type === 'template' ? 'a template' : entry.entity?.type === 'recurring' ? 'a schedule' : entry.entity?.type === 'agent' || entry.entity?.type === 'agent_registration' ? 'an agent' : entry.entity?.type === 'oauth_client' ? 'an app' : entry.entity?.type === 'device' ? 'a device' : 'an item';
+    targetLabel = entry.entity?.type === 'invoice' ? 'an invoice' : entry.entity?.type === 'client' ? 'a client' : entry.entity?.type === 'template' ? 'a template' : entry.entity?.type === 'recurring' ? 'a schedule' : entry.entity?.type === 'agent' || entry.entity?.type === 'agent_registration' ? 'an agent' : entry.entity?.type === 'oauth_client' ? 'an app' : entry.entity?.type === 'device' ? 'a device' : entry.entity?.type === 'approval' ? 'an approval request' : 'an item';
   }
   if (c.theme && entry.action === 'invoice.pdf_downloaded') details.push(`${c.theme === 'light' ? 'Light' : 'Dark'} theme`);
   return { actor, parts, targetLabel, details };

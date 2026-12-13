@@ -47,7 +47,9 @@ describe.each<Mode>(['legacy', 'modern'])('MCP over Streamable HTTP (%s protocol
     const full = await mcpClient(app, ws.token, mode);
     expect(full.getServerVersion()).toMatchObject({ name: 'midnight-invoice' });
     const allTools = (await full.listTools()).tools;
+    // The approval tools (cancel_approval, get_approval, list_my_approvals, request_approval) are listed for every credential.
     expect(allTools.map((t) => t.name).sort()).toEqual([
+      'cancel_approval',
       'create_client',
       'create_invoice',
       'create_invoice_from_template',
@@ -57,6 +59,7 @@ describe.each<Mode>(['legacy', 'modern'])('MCP over Streamable HTTP (%s protocol
       'delete_invoice',
       'delete_recurring',
       'delete_template',
+      'get_approval',
       'get_client',
       'get_invoice',
       'get_invoice_pdf',
@@ -68,10 +71,13 @@ describe.each<Mode>(['legacy', 'modern'])('MCP over Streamable HTTP (%s protocol
       'get_template',
       'list_clients',
       'list_invoices',
+      'list_my_approvals',
       'list_recurring',
       'list_templates',
       'pause_recurring',
+      'preview_invoice_email',
       'preview_recurring',
+      'request_approval',
       'resume_recurring',
       'run_recurring_now',
       'send_invoice_email',
@@ -79,6 +85,7 @@ describe.each<Mode>(['legacy', 'modern'])('MCP over Streamable HTTP (%s protocol
       'update_client',
       'update_invoice',
       'update_recurring',
+      'update_settings',
       'update_template',
     ]);
     const create = allTools.find((t) => t.name === 'create_invoice')!;
@@ -94,11 +101,16 @@ describe.each<Mode>(['legacy', 'modern'])('MCP over Streamable HTTP (%s protocol
     const { api_key } = await connectAgent(client, ws.token, ['invoices:read']);
     const readOnly = await mcpClient(app, api_key, mode);
     expect((await readOnly.listTools()).tools.map((t) => t.name).sort()).toEqual([
+      'cancel_approval',
+      'get_approval',
       'get_invoice',
       'get_invoice_pdf',
       'get_invoice_summary',
       'get_next_invoice_number',
       'list_invoices',
+      'list_my_approvals',
+      'preview_invoice_email',
+      'request_approval',
     ]);
     // A hidden tool is rejected on call.
     const rejected = await readOnly.callTool({ name: 'create_invoice', arguments: sampleInvoice() }).then(
