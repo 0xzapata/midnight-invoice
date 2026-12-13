@@ -23,7 +23,7 @@
  * generation does not. Changing the cadence (frequency, start date, time
  * zone) recomputes the next run date from today; other edits keep it.
  */
-import type { ApproveRecurringEmailResponse, ListRecurringResponse, RecurringPreviewResponse, RunRecurringNowResponse } from '../../shared/api';
+import type { ApproveRecurringEmailResponse, ListRecurringResponse, RecurringDraftPreviewResponse, RecurringPreviewResponse, RunRecurringNowResponse } from '../../shared/api';
 import { describeSchedule, catchUpPlan, localDateIn, nextRunDate, upcomingRunDates, type RecurringError, type RecurringSchedule } from '../../shared/recurring';
 import { calculateInvoiceTotals, formatInvoiceNumber } from '../../shared/invoice-totals';
 import type { Actor } from '../../shared/types/invoice';
@@ -41,6 +41,7 @@ import { emailPeriodInvoice } from './emailSend';
 import { reviewInvoice } from '../services/review';
 import { requireSendingAccount } from '../services/invoiceEmail';
 import type { ScheduleRow, StoredScheduleData } from './repository';
+import { APP_PATHS } from '../../shared/appLinks';
 import { recurringInputSchema, recurringPatchSchema, runNowSchema, type RecurringInputParsed } from './schemas';
 
 export const CURRENT_SCHEDULE_VERSION = 1;
@@ -114,7 +115,7 @@ async function guardAutoEmail(ctx: ServiceContext, next: StoredScheduleData, cur
   if (p.type === 'agent' && (next.autoAction === 'send_email' || current?.autoAction === 'send_email')) {
     throw errors.forbidden(
       'Only the user can set up or change a schedule that emails invoices automatically (autoAction "send_email"). Agents can create schedules that make drafts ("draft") or mark invoices sent ("mark_sent"); ask the user to turn on emailing in the app.',
-    );
+    ).withHint({ appPath: APP_PATHS.recurring, next: 'Create or keep the schedule with autoAction "draft" or "mark_sent", and give the user the appUrl to turn on emailing themselves.' });
   }
   if (next.autoAction !== 'send_email') return;
   requireScope(p, 'invoices:send');
@@ -491,6 +492,52 @@ export async function previewRecurring(ctx: ServiceContext, rawId: string, count
       nextInvoice: { ...rest, invoiceNumber: number, ...calculateInvoiceTotals(data) },
       problem: null,
     };
+  } catch (error) {
+    if (error instanceof GenerationError) return { ...base, nextInvoice: null, problem: { code: error.code, message: error.message } };
+    if (error instanceof ApiError && error.code === 'validation_failed') {
+      const details = Array.isArray(error.details) ? (error.details as { message?: string }[]) : [];
+      return { ...base, nextInvoice: null, problem: { code: 'validation_failed', message: details[0]?.message ?? error.message } };
+    }
+    throw error;
+  }
+}
+
+/**
+ * POST /recurring/preview (MCP `preview_recurring` without an id): what a
+ * schedule that is not saved yet would do: its summary, next run dates and
+ * first invoice. Nothing is stored. Same scopes as previewing a saved one
+ * (recurring:read + templates:read, plus clients:read when it bills a saved
+ * client); "send_email" is accepted here only to describe it.
+ */
+export async function previewRecurringDraft(ctx: ServiceContext, body: unknown, count = 6): Promise<RecurringDraftPreviewResponse> {
+  requireScope(ctx.principal, 'recurring:read');
+  requireScope(ctx.principal, 'templates:read');
+  const raw = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  const input = parseOrThrow(recurringInputSchema, { name: 'Preview', ...raw });
+  const cfg = toStored(input);
+  await checkRefs(ctx, cfg);
+  let billed = cfg.clientId;
+  if (!billed) {
+    const t = await templateRepo(ctx).getTemplate(ctx.principal.workspaceId, cfg.templateId);
+    billed = t && !t.deleted_at ? ((JSON.parse(t.data) as { clientId?: string | null }).clientId ?? null) : null;
+  }
+  if (billed) requireScope(ctx.principal, 'clients:read');
+  const state = scheduleState(ctx, cfg);
+  const upcoming = state.nextRunDate ? upcomingRunDates(cfg, state.nextRunDate, count, 0) : [];
+  const base = {
+    schedule: { summary: describeSchedule(cfg), status: state.status === 'ended' ? ('ended' as const) : ('active' as const), nextRunDate: state.nextRunDate },
+    upcoming,
+    placeholders: { unknown: [] as string[], unresolved: [] as string[] },
+    warnings: [] as string[],
+  };
+  if (upcoming.length === 0) return { ...base, nextInvoice: null, problem: null };
+  try {
+    // A placeholder id: nothing is stored, and the preview's invoice has no recurringId.
+    const built = await buildPeriodInvoice(ctx, '00000000-0000-4000-8000-000000000000', cfg, upcoming[0]);
+    const data = await newInvoiceData(ctx, built.input);
+    const number = data.invoiceNumber || formatInvoiceNumber((await ctx.repo.maxInvoiceNumberValue(ctx.principal.workspaceId)) + 1);
+    const { version: _v, recurringId: _r, ...rest } = data;
+    return { ...base, placeholders: built.placeholders, warnings: built.warnings, nextInvoice: { ...rest, invoiceNumber: number, ...calculateInvoiceTotals(data) }, problem: null };
   } catch (error) {
     if (error instanceof GenerationError) return { ...base, nextInvoice: null, problem: { code: error.code, message: error.message } };
     if (error instanceof ApiError && error.code === 'validation_failed') {

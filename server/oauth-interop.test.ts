@@ -19,7 +19,7 @@ import {
   type StoredOAuthClientInformation,
   type StoredOAuthTokens,
 } from '@modelcontextprotocol/client';
-import { api, buildApp, createWorkspace, startD1, TestClock } from './test/helpers';
+import { api, buildApp, createWorkspace, scopedToolNames, startD1, TestClock } from './test/helpers';
 import { SCOPES } from '../shared/api';
 
 const ORIGIN = 'https://invoices.example.com';
@@ -166,8 +166,8 @@ describe.each<Mode>(['legacy', 'modern'])('official MCP client SDK OAuth flow (%
     // 4. Authorized: only the approved scopes' tools are visible.
     const second = connect(env, provider, mode);
     await second.done;
-    const tools = (await second.client.listTools()).tools.map((t) => t.name).sort();
-    expect(tools).toEqual(['get_client', 'get_invoice', 'get_invoice_pdf', 'get_invoice_summary', 'get_next_invoice_number', 'list_clients', 'list_invoices']);
+    const tools = scopedToolNames((await second.client.listTools()).tools);
+    expect(tools).toEqual(['get_client', 'get_invoice', 'get_invoice_pdf', 'get_invoice_summary', 'get_next_invoice_number', 'list_clients', 'list_invoice_emails', 'list_invoices', 'list_pending_reviews']);
     const listed = await second.client.callTool({ name: 'list_invoices', arguments: {} });
     expect(listed.isError).toBeFalsy();
     await second.client.close();
@@ -176,7 +176,7 @@ describe.each<Mode>(['legacy', 'modern'])('official MCP client SDK OAuth flow (%
     env.clock.advance(61 * 60 * 1000);
     const third = connect(env, provider, mode);
     await third.done;
-    expect((await third.client.listTools()).tools.length).toBe(7);
+    expect(scopedToolNames((await third.client.listTools()).tools)).toEqual(tools);
     expect(provider.stored?.refresh_token).toMatch(/^mi_rt_/);
     expect(provider.stored?.refresh_token).not.toBe(firstRefresh);
     await third.client.close();

@@ -11,6 +11,7 @@ import { readJson, readJsonRequired } from '../http';
 import { LIMITS, zodDetails } from '../schemas';
 import { listTemplatesQuerySchema, TEMPLATE_BODY_BYTES } from '../templateSchemas';
 import * as templates from '../services/templates';
+import { idempotentCreate } from './idempotent';
 import { etagOf, type ServiceContext } from '../services/invoices';
 
 export function registerTemplateRoutes(v1: Hono<AppEnv>, auth: MiddlewareHandler<AppEnv>, svc: (c: Context<AppEnv>) => ServiceContext) {
@@ -31,11 +32,14 @@ export function registerTemplateRoutes(v1: Hono<AppEnv>, auth: MiddlewareHandler
     );
   });
   v1.post('/templates', auth, async (c) => {
-    const template = await templates.createTemplate(svc(c), await readJsonRequired(c, TEMPLATE_BODY_BYTES));
-    withEtag(c, template);
-    c.header('location', `/api/v1/templates/${template.id}`);
-    return c.json({ template }, 201);
+    const ctx = svc(c);
+    const body = await readJsonRequired(c, TEMPLATE_BODY_BYTES);
+    const { body: res, status } = await idempotentCreate(c, ctx, 'POST /templates', body, async () => ({ template: await templates.createTemplate(ctx, body) }));
+    withEtag(c, res.template);
+    c.header('location', `/api/v1/templates/${res.template.id}`);
+    return c.json(res, status as 201);
   });
+  v1.get('/templates/placeholders', auth, (c) => c.json(templates.listPlaceholders(svc(c))));
   v1.get('/templates/:id', auth, async (c) => {
     const template = await templates.getTemplate(svc(c), c.req.param('id'));
     withEtag(c, template);
@@ -62,10 +66,14 @@ export function registerTemplateRoutes(v1: Hono<AppEnv>, auth: MiddlewareHandler
     await templates.deleteTemplate(svc(c), c.req.param('id'), { ifMatch: templates.parseIfMatch(c.req.header('if-match')) });
     return c.body(null, 204);
   });
+  v1.post('/templates/:id/preview', auth, async (c) => c.json(await templates.previewTemplate(svc(c), c.req.param('id'), await readJson(c, LIMITS.invoiceBodyBytes))));
   v1.post('/templates/:id/instantiate', auth, async (c) => {
-    const result = await templates.instantiateTemplate(svc(c), c.req.param('id'), await readJson(c, LIMITS.invoiceBodyBytes));
+    const ctx = svc(c);
+    const id = c.req.param('id');
+    const body = await readJson(c, LIMITS.invoiceBodyBytes);
+    const { body: result, status } = await idempotentCreate(c, ctx, 'POST /templates/:id/instantiate', { id, body: body ?? null }, () => templates.instantiateTemplate(ctx, id, body));
     c.header('etag', etagOf(result.invoice));
     c.header('location', `/api/v1/invoices/${result.invoice.id}`);
-    return c.json(result, 201);
+    return c.json(result, status as 201);
   });
 }

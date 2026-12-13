@@ -33,6 +33,8 @@ export interface ServiceContext {
   principal: Principal;
   /** Request origin for the activity log (services/activity.ts). */
   activity?: ActivityRequest;
+  /** Public app origin (APP_URL or the request origin), for `appUrl` links in agent-facing results. */
+  baseUrl?: string;
 }
 
 /** Precondition from an `If-Match` header: a revision number or `*`. */
@@ -161,10 +163,11 @@ export function listFiltersOf(q: {
   client?: string;
   client_id?: string;
   recurring_id?: string;
+  invoice_number?: string;
 }): Omit<InvoiceListFilters, 'today'> | undefined {
   const statuses = q.status?.filter((s) => s !== 'overdue');
   const overdue = q.status?.includes('overdue') ?? false;
-  if (!q.status?.length && !q.due_before && !q.due_after && !q.client && !q.client_id && !q.recurring_id) return undefined;
+  if (!q.status?.length && !q.due_before && !q.due_after && !q.client && !q.client_id && !q.recurring_id && !q.invoice_number) return undefined;
   return {
     statuses: statuses && statuses.length > 0 ? [...new Set(statuses)] : undefined,
     overdue,
@@ -173,6 +176,7 @@ export function listFiltersOf(q: {
     client: q.client,
     clientId: q.client_id,
     recurringId: q.recurring_id,
+    ...(q.invoice_number ? { invoiceNumber: q.invoice_number } : {}),
   };
 }
 

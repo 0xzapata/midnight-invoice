@@ -389,7 +389,7 @@ describe('MCP template tools', () => {
     const templateTools = (tools: { name: string }[]) => tools.map((t) => t.name).filter((n) => n.includes('template')).sort();
     expect(templateTools(await toolsFor(['invoices:read', 'invoices:write', 'clients:read']))).toEqual([]);
     const read = await toolsFor(['templates:read']);
-    expect(templateTools(read)).toEqual(['get_template', 'list_templates']);
+    expect(templateTools(read)).toEqual(['get_template', 'list_templates', 'preview_template']);
     expect(read.find((t) => t.name === 'list_templates')!.description).toMatch(/create_invoice_from_template instead of building the invoice by hand/);
     expect(read.find((t) => t.name === 'list_templates')!.annotations).toMatchObject({ readOnlyHint: true });
     const write = await toolsFor(['templates:write']);
@@ -564,7 +564,7 @@ describe('templates over OAuth-connected MCP clients', () => {
       }),
     );
     const names2 = (await mcp2.listTools()).tools.map((x) => x.name).filter((n) => n.includes('template')).sort();
-    expect(names2).toEqual(['create_invoice_from_template', 'get_template', 'list_templates']);
+    expect(names2).toEqual(['create_invoice_from_template', 'get_template', 'list_templates', 'preview_template']);
     await mcp2.close();
   });
 });

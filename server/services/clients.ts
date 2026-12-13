@@ -90,7 +90,7 @@ function toStored(input: ClientInputParsed): StoredClientData {
 }
 
 /** Adds `invoiceCount` for credentials that may read invoices. */
-async function withCounts(ctx: ServiceContext, rows: ClientRow[]): Promise<ApiClientRecord[]> {
+export async function withCounts(ctx: ServiceContext, rows: ClientRow[]): Promise<ApiClientRecord[]> {
   if (!hasScope(ctx.principal, 'invoices:read') || rows.length === 0) return rows.map((r) => toApiClient(r));
   const live = rows.filter((r) => !r.deleted_at).map((r) => r.id);
   const counts = live.length ? await clientRepo(ctx).countInvoicesByClient(ctx.principal.workspaceId, live) : new Map<string, number>();

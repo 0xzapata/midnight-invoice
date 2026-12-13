@@ -4,11 +4,10 @@
  *   which is what an LLM naturally has in mind ("mark INV-0007 paid");
  * - `get_invoice_summary` (invoices:read): what is unpaid, per currency.
  */
-import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import type { Scope } from '../shared/api';
 import { INVOICE_STATUSES } from '../shared/invoice-status';
 import { isoDate } from './schemas';
+import { json, type ToolRegistrar } from './mcpTool';
 import { changeInvoiceStatus, getInvoiceSummary } from './services/invoiceStatus';
 import type { ServiceContext } from './services/invoices';
 
@@ -25,20 +24,6 @@ export const statusListFilters = {
   due_after: isoDate.optional().describe('Only invoices due strictly after this date (YYYY-MM-DD). Invoices without a due date never match.'),
   client: z.string().trim().min(1).max(200).optional().describe('Case-insensitive substring of the client name (toName).'),
 };
-
-type ToolRegistrar = <S extends z.ZodObject>(
-  name: string,
-  scope: Scope,
-  config: { title: string; description: string; inputSchema: S; annotations: Record<string, boolean> },
-  run: (args: z.infer<S>) => Promise<CallToolResult>,
-) => void;
-
-function json(value: unknown): CallToolResult {
-  return {
-    content: [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-    structuredContent: value as Record<string, unknown>,
-  };
-}
 
 export function registerStatusTools(tool: ToolRegistrar, ctx: ServiceContext) {
   tool(

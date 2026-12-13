@@ -29,6 +29,8 @@ import { registerTemplateRoutes } from './routes/templates';
 import { mcpAuth, registerOAuthRoutes } from './oauth/routes';
 import { registerActivityRoutes } from './routes/activity';
 import { registerRecurringRoutes } from './recurring/routes';
+import { registerAgentCoreRoutes } from './routes/agentCore';
+import { idempotentCreate } from './routes/idempotent';
 import { noteRejectedAgentKey, parseBulkUploadHeader, type ActivityRequest } from './services/activity';
 import { downloadInvoicePdf } from './services/invoicePdf';
 import { putSettings } from './services/settings';
@@ -41,7 +43,7 @@ export function createApp(deps: AppDeps) {
   const app = new Hono<AppEnv>();
 
   app.onError((error, c) => {
-    if (error instanceof ApiError) return error.toResponse();
+    if (error instanceof ApiError) return error.toResponse(publicBaseUrl(c, deps.config.appUrl));
     deps.logError?.(`Unhandled error on ${c.req.method} ${c.req.path}`, error);
     return errors.internal().toResponse();
   });
@@ -103,7 +105,13 @@ export function createApp(deps: AppDeps) {
     await next();
   });
 
-  const svc = (c: Context<AppEnv>): invoices.ServiceContext => ({ repo, deps, principal: c.get('principal'), activity: activityOf(c) });
+  const svc = (c: Context<AppEnv>): invoices.ServiceContext => ({
+    repo,
+    deps,
+    principal: c.get('principal'),
+    activity: activityOf(c),
+    baseUrl: publicBaseUrl(c, deps.config.appUrl),
+  });
   const actx = (c: Context) => ({ repo, deps, activity: activityOf(c) });
   const withEtag = (c: Context<AppEnv>, invoice: { revision: number }) => c.header('etag', invoices.etagOf(invoice));
 
@@ -168,20 +176,8 @@ export function createApp(deps: AppDeps) {
 
   // --- Agents: management -----------------------------------------------------
   v1.get('/agents', auth, async (c) => c.json(await agents.listAgents({ repo, deps }, c.get('principal'))));
-  v1.get('/agents/me', auth, (c) => {
-    const p = c.get('principal');
-    if (p.type !== 'agent') throw errors.forbidden('This endpoint requires an agent API key');
-    return c.json({
-      agent: {
-        id: p.agentId,
-        name: p.agentName,
-        description: p.agentDescription,
-        scopes: [...p.scopes],
-        workspace_id: p.workspaceId,
-        createdAt: p.agentCreatedAt,
-      },
-    });
-  });
+  // GET|DELETE /agents/me, /agents/me/reviews, /search, /currencies, duplicate, save as template, import clients.
+  registerAgentCoreRoutes(v1, auth, svc);
   v1.delete('/agents/:id', auth, async (c) => {
     await agents.revokeAgent(actx(c), c.get('principal'), c.req.param('id'));
     return c.body(null, 204);
@@ -203,10 +199,12 @@ export function createApp(deps: AppDeps) {
     );
   });
   v1.post('/invoices', auth, async (c) => {
-    const invoice = await invoices.createInvoice(svc(c), await readJsonRequired(c, LIMITS.invoiceBodyBytes));
-    withEtag(c, invoice);
-    c.header('location', `/api/v1/invoices/${invoice.id}`);
-    return c.json({ invoice }, 201);
+    const ctx = svc(c);
+    const body = await readJsonRequired(c, LIMITS.invoiceBodyBytes);
+    const { body: res, status } = await idempotentCreate(c, ctx, 'POST /invoices', body, async () => ({ invoice: await invoices.createInvoice(ctx, body) }));
+    withEtag(c, res.invoice);
+    c.header('location', `/api/v1/invoices/${res.invoice.id}`);
+    return c.json(res, status as 201);
   });
   v1.get('/invoices/next-number', auth, async (c) => c.json({ invoiceNumber: await invoices.nextInvoiceNumber(svc(c)) }));
   registerInvoiceStatusRoutes(v1, auth, svc);
@@ -279,7 +277,11 @@ export function createApp(deps: AppDeps) {
     const response = await mcp(c.req.raw, c.get('principal'), publicBaseUrl(c, deps.config.appUrl), activityOf(c, 'mcp'));
     return response;
   });
-  app.on(['GET', 'DELETE', 'PUT', 'PATCH'], '/api/mcp', () => errors.methodNotAllowed('POST').toResponse());
+  // Same auth (API keys and OAuth tokens), but only read-only tools whatever the grant (server/mcp.ts).
+  app.post('/api/mcp/readonly', mcpAuth(deps, repo, oauthRepo, auth), async (c) => {
+    return mcp(c.req.raw, c.get('principal'), publicBaseUrl(c, deps.config.appUrl), activityOf(c, 'mcp'), { readOnly: true });
+  });
+  app.on(['GET', 'DELETE', 'PUT', 'PATCH'], ['/api/mcp', '/api/mcp/readonly'], () => errors.methodNotAllowed('POST').toResponse());
 
   return app;
 }

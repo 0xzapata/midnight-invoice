@@ -53,27 +53,35 @@ describe.each<Mode>(['legacy', 'modern'])('MCP over Streamable HTTP (%s protocol
       'create_invoice_from_template',
       'create_recurring',
       'create_template',
+      'create_template_from_invoice',
       'delete_client',
       'delete_invoice',
       'delete_recurring',
       'delete_template',
+      'duplicate_invoice',
       'get_client',
       'get_invoice',
       'get_invoice_pdf',
       'get_invoice_summary',
+      'get_my_access',
       'get_my_activity',
       'get_next_invoice_number',
       'get_recurring',
       'get_settings',
       'get_template',
+      'import_clients_from_invoices',
       'list_clients',
+      'list_currencies',
+      'list_invoice_emails',
       'list_invoices',
       'list_recurring',
       'list_templates',
       'pause_recurring',
       'preview_recurring',
+      'preview_template',
       'resume_recurring',
       'run_recurring_now',
+      'search',
       'send_invoice_email',
       'set_invoice_status',
       'update_client',
@@ -94,19 +102,24 @@ describe.each<Mode>(['legacy', 'modern'])('MCP over Streamable HTTP (%s protocol
     const { api_key } = await connectAgent(client, ws.token, ['invoices:read']);
     const readOnly = await mcpClient(app, api_key, mode);
     expect((await readOnly.listTools()).tools.map((t) => t.name).sort()).toEqual([
+      'disconnect_me',
       'get_invoice',
       'get_invoice_pdf',
       'get_invoice_summary',
+      'get_my_access',
       'get_next_invoice_number',
+      'list_currencies',
+      'list_invoice_emails',
       'list_invoices',
+      'list_pending_reviews',
+      'search',
     ]);
-    // A hidden tool is rejected on call.
-    const rejected = await readOnly.callTool({ name: 'create_invoice', arguments: sampleInvoice() }).then(
-      (r) => ({ ok: true as const, r }),
-      (e: Error) => ({ ok: false as const, e }),
-    );
-    if (rejected.ok) expect(rejected.r.isError).toBe(true);
-    else expect(rejected.e.message).toMatch(/create_invoice|not found|unknown/i);
+    // A hidden tool is not "unknown": the call names the missing scope and says the user must re-authorise.
+    const rejected = await readOnly.callTool({ name: 'create_invoice', arguments: sampleInvoice() });
+    expect(rejected.isError).toBe(true);
+    expect(parse(rejected).error).toMatchObject({ code: 'insufficient_scope', requiredScopes: ['invoices:write'], appUrl: `${BASE}/agents` });
+    expect(parse(rejected).error.next).toMatch(/re-authorise/);
+    expect(rejected.structuredContent).toMatchObject({ error: { code: 'insufficient_scope' } });
     expect((await client.get('/api/v1/invoices', ws.token)).json.invoices).toEqual([]);
     await readOnly.close();
   });
@@ -143,18 +156,24 @@ describe.each<Mode>(['legacy', 'modern'])('MCP over Streamable HTTP (%s protocol
     expect(parse(await mcp.callTool({ name: 'get_invoice', arguments: { id: inv.id } })).invoice.notes).toBe('Thanks!');
     expect(parse(await mcp.callTool({ name: 'list_invoices', arguments: {} })).invoices).toHaveLength(1);
 
-    const pdf = await mcp.callTool({ name: 'get_invoice_pdf', arguments: { id: inv.id } });
+    // By default a link (resource_link + REST URL), no base64.
+    const linked = await mcp.callTool({ name: 'get_invoice_pdf', arguments: { id: inv.id } });
+    expect(linked.isError).toBeFalsy();
+    const link = (linked.content as { type: string; uri?: string; mimeType?: string }[]).find((c) => c.type === 'resource_link')!;
+    expect(link).toMatchObject({ uri: `invoice://${inv.id}/pdf`, mimeType: 'application/pdf' });
+    expect((linked.content as { type: string }[]).some((c) => c.type === 'resource')).toBe(false);
+    expect(linked.structuredContent).toMatchObject({ url: `${BASE}/api/v1/invoices/${inv.id}/pdf`, embedded: false });
+    const pdf = await mcp.callTool({ name: 'get_invoice_pdf', arguments: { id: inv.id, embed: true } });
     const resource = (pdf.content as { type: string; resource?: { uri: string; mimeType: string; blob: string } }[]).find((c) => c.type === 'resource')!.resource!;
     expect(resource.mimeType).toBe('application/pdf');
-    expect(resource.uri).toBe(`${BASE}/api/v1/invoices/${inv.id}/pdf`);
+    expect(resource.uri).toBe(`invoice://${inv.id}/pdf`);
     const bytes = Uint8Array.from(atob(resource.blob), (ch) => ch.charCodeAt(0));
     expect(new TextDecoder().decode(bytes.subarray(0, 5))).toBe('%PDF-');
     expect(extractPdfText(bytes)).toContain('Globex');
 
     const lightPdf = await mcp.callTool({ name: 'get_invoice_pdf', arguments: { id: inv.id, theme: 'light' } });
     expect(lightPdf.isError).toBeFalsy();
-    const light = (lightPdf.content as { type: string; resource?: { uri: string } }[]).find((c) => c.type === 'resource')!.resource!;
-    expect(light.uri).toBe(`${BASE}/api/v1/invoices/${inv.id}/pdf?theme=light`);
+    expect(lightPdf.structuredContent).toMatchObject({ url: `${BASE}/api/v1/invoices/${inv.id}/pdf?theme=light`, uri: `invoice://${inv.id}/pdf?theme=light` });
     const badTheme = await mcp.callTool({ name: 'get_invoice_pdf', arguments: { id: inv.id, theme: 'sepia' } });
     expect(badTheme.isError).toBe(true);
 

@@ -38,6 +38,8 @@ export const ACTIVITY_ACTIONS = [
   'agent.registered',
   'agent.revoked',
   'agent.revoked_key_used',
+  // An agent disconnected itself (MCP `disconnect_me`, DELETE /agents/me)
+  'agent.disconnected',
   'sync.bulk_upload',
   // Optional user accounts (server/accounts/activity.ts); entity = the device where relevant.
   'account.workspace_created',
@@ -138,6 +140,10 @@ export interface ActivityChanges {
   skipped?: number;
   /** How a recurring run was started: by the schedule or by "run now". */
   trigger?: 'schedule' | 'run_now';
+  /** `invoice.created` by duplicating another invoice: which one (number snapshot). */
+  duplicateOf?: { id: string; label: string | null };
+  /** `template.created` from an invoice ("Save as template"): which one (number snapshot). */
+  fromInvoice?: { id: string; label: string | null };
 }
 
 export type ActivitySource = 'rest' | 'mcp' | 'system';

@@ -101,11 +101,18 @@ describe('agent flow, REST, MCP and PDF in workerd', () => {
     const tools = (await mcp.listTools()).tools.map((t) => t.name).sort();
     expect(tools).toEqual([
       'create_invoice',
+      'disconnect_me',
+      'duplicate_invoice',
       'get_invoice',
       'get_invoice_pdf',
       'get_invoice_summary',
+      'get_my_access',
       'get_next_invoice_number',
+      'list_currencies',
+      'list_invoice_emails',
       'list_invoices',
+      'list_pending_reviews',
+      'search',
       'set_invoice_status',
       'update_invoice',
     ]);
@@ -113,6 +120,12 @@ describe('agent flow, REST, MCP and PDF in workerd', () => {
     expect(JSON.parse((next.content as { text: string }[])[0].text)).toEqual({ invoiceNumber: 'INV-0002' });
     const pdfTool = await mcp.callTool({ name: 'get_invoice_pdf', arguments: { id: created.body.invoice.id } });
     expect(pdfTool.isError).toBeFalsy();
+    expect((pdfTool.content as { type: string }[]).map((c) => c.type)).toContain('resource_link');
+    const embedded = await mcp.callTool({ name: 'get_invoice_pdf', arguments: { id: created.body.invoice.id, embed: true } });
+    const blob = (embedded.content as { type: string; resource?: { blob: string } }[]).find((c) => c.type === 'resource')!.resource!.blob;
+    expect(atob(blob).startsWith('%PDF-')).toBe(true);
+    const found = await mcp.callTool({ name: 'search', arguments: { q: 'initech' } });
+    expect((found.structuredContent as { results: unknown[] }).results).toHaveLength(1);
     await mcp.close();
 
     // Server-side PDF from the same InvoicePDF component, inside workerd.

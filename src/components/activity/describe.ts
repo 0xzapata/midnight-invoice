@@ -157,6 +157,7 @@ export function describeEntry(entry: ActivityEntry): DescribedEntry {
     case 'invoice.created':
       parts = c.status ? ['created ', { target: true }, ` as ${c.status.to}`] : ['created ', { target: true }];
       if (c.template) parts.push(` from the template “${c.template.label ?? 'a template'}”`);
+      if (c.duplicateOf) parts.push(` as a copy of ${c.duplicateOf.label ?? 'another invoice'}`);
       if (c.recurring) {
         parts.push(` for the recurring invoice “${c.recurring.label ?? 'a schedule'}”`);
         if (c.trigger === 'run_now') details.push('Created early with “Run now”');
@@ -225,6 +226,7 @@ export function describeEntry(entry: ActivityEntry): DescribedEntry {
       const verb = { created: 'added', updated: 'edited', archived: 'archived', unarchived: 'restored', deleted: 'deleted' }[entry.action.slice('template.'.length) as 'created'];
       const what = entry.action === 'template.unarchived' ? 'archived template' : 'template';
       parts = targetLabel ? [`${verb} the ${what} `, { target: true }] : [`${verb} an ${what === 'template' ? 'invoice template' : what}`];
+      if (entry.action === 'template.created' && c.fromInvoice) parts.push(` from the invoice ${c.fromInvoice.label ?? ''}`.trimEnd());
       break;
     }
     case 'recurring.created':
@@ -277,6 +279,10 @@ export function describeEntry(entry: ActivityEntry): DescribedEntry {
       break;
     case 'agent.revoked':
       parts = ['revoked access for ', { target: true }];
+      break;
+    case 'agent.disconnected':
+      parts = ['disconnected itself (revoked its own access)'];
+      targetLabel = null;
       break;
     case 'agent.revoked_key_used':
       parts = ['tried to use its revoked key (refused)'];

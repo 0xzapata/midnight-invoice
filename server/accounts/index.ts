@@ -58,6 +58,7 @@ export function installAccounts(app: Hono<any>, deps: AppDeps, repo: Repository)
   });
   app.use('/api/v1/*', touchDevice);
   app.use('/api/mcp', touchDevice);
+  app.use('/api/mcp/readonly', touchDevice);
 
   app.route('/api/account', createAccountRoutes({ deps, repo, adb, telemetry: telemetryOf(app) }));
 }

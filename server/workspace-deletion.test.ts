@@ -59,6 +59,8 @@ describe('workspace deletion', () => {
     const tpl = (await client.post('/api/v1/templates', { name: 'Retainer', clientId: c.id, lineItems: [{ description: 'Retainer', quantity: 1, price: 100 }] }, t)).json.template;
     // A user-written toEmail fills email_confirmed_recipients (trigger).
     expect((await client.post('/api/v1/invoices', sampleInvoice({ toEmail: 'billing@acme-client.io' }), t)).status).toBe(201);
+    // An idempotent create fills idempotency_keys (migration 0014).
+    expect((await client.post('/api/v1/invoices', sampleInvoice(), t, { 'idempotency-key': 'seed-1' })).status).toBe(201);
     // agent_registrations + agents; an agent-written invoice fills invoice_sender_review (trigger).
     const agent = await connectAgent(client, t, ['invoices:read', 'invoices:write']);
     expect((await client.post('/api/v1/invoices', sampleInvoice({ fromName: 'Agent wrote this' }), agent.api_key)).status).toBe(201);
@@ -76,7 +78,7 @@ describe('workspace deletion', () => {
     const user = `user-${now}`;
     await db.batch([
       db.prepare('INSERT INTO workspace_suspensions (workspace_id, suspended_at) VALUES (?, ?)').bind(ws.workspace.id, now),
-      db.prepare('INSERT INTO workspace_activity (workspace_id, last_seen_at) VALUES (?, ?)').bind(ws.workspace.id, now),
+      db.prepare('INSERT OR REPLACE INTO workspace_activity (workspace_id, last_seen_at) VALUES (?, ?)').bind(ws.workspace.id, now),
       db.prepare("INSERT INTO users (id, workos_user_id, email, email_verified, created_at) VALUES (?, ?, 'u@example.org', 1, ?)").bind(user, `wos-${now}`, now),
       db.prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)").bind(ws.workspace.id, user, now),
       db.prepare("INSERT INTO workspace_tokens (id, workspace_id, user_id, token_hash, device_label, created_at) VALUES (?, ?, ?, ?, 'Test device', ?)").bind(`dev-${now}`, ws.workspace.id, user, `hash-${now}`, now),
