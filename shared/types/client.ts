@@ -66,3 +66,20 @@ export function addDaysIso(issueDate: string, days: number): string {
   if (Number.isNaN(t)) return '';
   return new Date(t + days * 86_400_000).toISOString().slice(0, 10);
 }
+
+/**
+ * Picks the spelling of a client name to keep from its variants (newest
+ * first): the most frequent one; on a tie, one in mixed case ("Globex Corp"
+ * over "globex corp" / "GLOBEX CORP"); then the newest.
+ */
+export function bestNameVariant(variantsNewestFirst: string[]): string {
+  const counts = new Map<string, number>();
+  for (const v of variantsNewestFirst) counts.set(v, (counts.get(v) ?? 0) + 1);
+  const mixed = (v: string) => (v !== v.toLowerCase() && v !== v.toUpperCase() ? 1 : 0);
+  let best = variantsNewestFirst[0];
+  for (const v of counts.keys()) {
+    const [cv, cb] = [counts.get(v)!, counts.get(best)!];
+    if (cv > cb || (cv === cb && mixed(v) > mixed(best))) best = v;
+  }
+  return best;
+}

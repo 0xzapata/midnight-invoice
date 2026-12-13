@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { clientDedupeKey, type Client, type ClientFormData } from '../../shared/types/client';
+import { bestNameVariant, clientDedupeKey, type Client, type ClientFormData } from '../../shared/types/client';
+
+export { bestNameVariant };
 import type { Invoice } from '@/types/invoice';
 import { CURRENT_CLIENT_VERSION, migrateClientStore, type ClientPersistedState } from '@/lib/storageMigrations';
 import { emitLocalChange } from '@/lib/sync/localChanges';
@@ -124,22 +126,6 @@ export const useClientStore = create<ClientState>()(
   ),
 );
 
-/**
- * Picks the spelling of a client name to keep from its variants (newest
- * first): the most frequent one; on a tie, one in mixed case ("Globex Corp"
- * over "globex corp" / "GLOBEX CORP"); then the newest.
- */
-export function bestNameVariant(variantsNewestFirst: string[]): string {
-  const counts = new Map<string, number>();
-  for (const v of variantsNewestFirst) counts.set(v, (counts.get(v) ?? 0) + 1);
-  const mixed = (v: string) => (v !== v.toLowerCase() && v !== v.toUpperCase() ? 1 : 0);
-  let best = variantsNewestFirst[0];
-  for (const v of counts.keys()) {
-    const [cv, cb] = [counts.get(v)!, counts.get(best)!];
-    if (cv > cb || (cv === cb && mixed(v) > mixed(best))) best = v;
-  }
-  return best;
-}
 
 /** Live (not archived) clients sorted by name, for pickers. */
 export function activeClientsSorted(clients: Client[]): Client[] {

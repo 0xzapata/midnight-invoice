@@ -1,9 +1,11 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { InvoiceTemplate, TemplateFormData } from '../../shared/types/template';
-import type { InvoiceFormData } from '@/types/invoice';
 import { CURRENT_TEMPLATE_VERSION, migrateTemplateStore, type TemplatePersistedState } from '@/lib/storageMigrations';
 import { emitLocalChange } from '@/lib/sync/localChanges';
+
+/** Moved to shared/ (also used by the API); re-exported for the app. */
+export { templateDataFromInvoice } from '../../shared/types/template';
 
 export const TEMPLATE_STORAGE_KEY = 'template-storage';
 
@@ -110,29 +112,3 @@ export function activeTemplatesSorted(templates: InvoiceTemplate[]): InvoiceTemp
   return templates.filter((t) => !t.archivedAt).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
 }
 
-/**
- * Template form data from an invoice ("Save as template"): its line items,
- * terms, notes, payment details and client. Dates and the invoice number are
- * not part of a template; the due date becomes payment terms in days.
- */
-export function templateDataFromInvoice(invoice: Partial<InvoiceFormData>, name: string): TemplateFormData {
-  let paymentTermsDays: number | null = null;
-  if (invoice.issueDate && invoice.dueDate) {
-    const days = Math.round((Date.parse(`${invoice.dueDate}T00:00:00Z`) - Date.parse(`${invoice.issueDate}T00:00:00Z`)) / 86_400_000);
-    if (Number.isFinite(days) && days >= 0) paymentTermsDays = days;
-  }
-  return {
-    name,
-    description: '',
-    clientId: invoice.clientId ?? null,
-    lineItems: (invoice.lineItems ?? [])
-      .filter((li) => li.description.trim() !== '')
-      .map((li) => ({ id: crypto.randomUUID(), description: li.description, quantity: li.quantity, price: li.price })),
-    taxRate: typeof invoice.taxRate === 'number' ? invoice.taxRate : null,
-    currency: invoice.currency || null,
-    notes: invoice.notes ?? '',
-    paymentDetails: invoice.paymentDetails ?? '',
-    paymentTermsDays,
-    invoiceNamePattern: '',
-  };
-}
