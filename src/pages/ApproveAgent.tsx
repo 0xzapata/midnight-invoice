@@ -37,7 +37,7 @@ function formatRemaining(ms: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-function StateCard({ icon, tone = 'neutral', title, children, actions }: {
+export function StateCard({ icon, tone = 'neutral', title, children, actions }: {
   icon: ReactNode;
   tone?: 'neutral' | 'success' | 'danger';
   title: string;
@@ -178,7 +178,7 @@ function ErrorState({ error, onReset }: { error: unknown; onReset: () => void })
   );
 }
 
-function ScopeChoice({ scope, checked, onChange }: { scope: Scope; checked: boolean; onChange: (checked: boolean) => void }) {
+export function ScopeChoice({ scope, checked, onChange }: { scope: Scope; checked: boolean; onChange: (checked: boolean) => void }) {
   const id = useId();
   const info = SCOPE_INFO[scope];
   return (
@@ -197,12 +197,13 @@ function ScopeChoice({ scope, checked, onChange }: { scope: Scope; checked: bool
           <code className="font-code text-[11px] font-normal text-muted-foreground">{scope}</code>
           {info.sensitive && (
             <span className="border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-destructive">
-              Destructive
+              {info.sensitiveLabel ?? 'Destructive'}
             </span>
           )}
         </label>
         <p id={`${id}-desc`} className="text-xs text-muted-foreground">
           {info.allows}
+          {info.note && <span className="mt-1 block font-medium text-foreground">{info.note}</span>}
         </p>
       </div>
     </div>
@@ -400,7 +401,7 @@ export default function ApproveAgent() {
                   on (or connect the workspace you already use on another device); you will then review this request here.
                 </p>
               </StateCard>
-              <EnableCloudSyncCard />
+              <EnableCloudSyncCard accountFirst />
             </div>
           ) : (
             <RegistrationLoader key={code} code={code} onReset={reset} />

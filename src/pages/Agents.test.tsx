@@ -87,6 +87,20 @@ describe('Agents page', () => {
     expect(screen.getByText('Revoked agents (1)')).toBeInTheDocument();
   });
 
+  it('shows each agent’s latest actions and links to its activity and the activity log', async () => {
+    fake.server.addActivity({ action: 'agent.registered', actor: { type: 'agent', agentId: 'agent-1', agentName: 'Claude Desktop' }, entity: { type: 'agent', id: 'agent-1', label: 'Claude Desktop' } });
+    fake.server.addActivity({ action: 'invoice.status_changed', actor: { type: 'agent', agentId: 'agent-1', agentName: 'Claude Desktop' }, entity: { type: 'invoice', id: 'i1', label: 'INV-0007' }, changes: { status: { from: 'sent', to: 'paid' } } });
+    connect();
+    renderPage();
+    const preview = await screen.findByRole('list', { name: 'Latest activity of Claude Desktop' });
+    const lines = within(preview).getAllByRole('listitem');
+    expect(lines[0]).toHaveTextContent(/^Marked INV-0007 as paid · /);
+    expect(lines[1]).toHaveTextContent('Connected and received its API key');
+    expect(screen.getByRole('link', { name: 'View activity of Claude Desktop' })).toHaveAttribute('href', '/activity?agent=agent-1');
+    expect(screen.getByRole('link', { name: 'Activity log' })).toHaveAttribute('href', '/activity');
+    expect(fake.requests.some((r) => r.path === '/agents/agent-1/activity' && r.query.get('limit') === '3')).toBe(true);
+  });
+
   it('revokes an agent after confirmation and refreshes the list', async () => {
     connect();
     const user = userEvent.setup();
@@ -129,10 +143,45 @@ describe('Agents page', () => {
     expect(screen.getByText(/"Authorization": "Bearer <agent API key>"/)).toBeInTheDocument();
   });
 
-  it('asks to turn on cloud sync first when it is off, without calling the API', () => {
+  it('marks agents connected with OAuth', async () => {
+    fake.state.agents.push({
+      id: 'agent-3',
+      name: 'Cursor',
+      description: null,
+      scopes: ['invoices:read'],
+      createdAt: '2026-11-12T10:00:00.000Z',
+      lastUsedAt: null,
+      revokedAt: null,
+      connection: 'oauth',
+    });
+    connect();
+    renderPage();
+    const list = await screen.findByRole('list', { name: 'Connected agents' });
+    const row = within(list).getByText('Cursor').closest('li')!;
+    expect(within(row).getByText('OAuth')).toBeInTheDocument();
+    expect(within(row).getByText(/Connected Nov 12, 2026 via OAuth · Last used never/)).toBeInTheDocument();
+    const other = within(list).getByText('Claude Desktop').closest('li')!;
+    expect(within(other).queryByText('OAuth')).toBeNull();
+  });
+
+  it('puts "paste this URL into your MCP client" first in the connection help', () => {
+    renderPage();
+    const headings = screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent);
+    expect(headings[0]).toBe('Simplest: paste this URL into your MCP client');
+    expect(screen.getByText(/open this app in your browser/)).toBeInTheDocument();
+  });
+
+  it('asks to turn on cloud sync first when it is off, without calling the API', async () => {
     renderPage();
     expect(screen.getByText(/Turn on cloud sync to connect one/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Turn on cloud sync' })).toBeInTheDocument();
-    expect(fake.fetch).not.toHaveBeenCalled();
+    // The only request is the public, credential-free "does this site offer accounts?" flag
+    // (user accounts, src/accounts): nothing reaches the workspace API and nothing is sent.
+    await waitFor(() => expect(fake.fetch).toHaveBeenCalledTimes(1));
+    const [url, init] = fake.fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/account/config');
+    expect(init).toMatchObject({ method: 'GET', body: undefined });
+    expect(Object.keys(init.headers as object)).toEqual(['accept']);
+    expect(fake.requests.filter((r) => !r.path.startsWith('/api/account'))).toEqual([]);
   });
 });

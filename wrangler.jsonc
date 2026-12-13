@@ -10,8 +10,17 @@
   "assets": {
     // Unknown paths fall back to index.html so client-side routes (/invoice/:id) deep-link.
     "not_found_handling": "single-page-application",
-    // The API must always reach the Worker, never the SPA fallback.
-    "run_worker_first": ["/api/*"],
+    // The API must always reach the Worker, never the SPA fallback. So must the
+    // OAuth discovery documents for the MCP endpoint (RFC 9728 / RFC 8414); the
+    // OAuth endpoints themselves live under /api/oauth/*.
+    "run_worker_first": [
+      "/api/*",
+      "/.well-known/oauth-protected-resource",
+      "/.well-known/oauth-protected-resource/*",
+      "/.well-known/oauth-authorization-server",
+      "/.well-known/oauth-authorization-server/*",
+      "/.well-known/openid-configuration"
+    ],
     // Lets the Worker read static assets (PDF fonts) without a public subrequest.
     "binding": "ASSETS"
   },
@@ -19,8 +28,7 @@
     {
       "binding": "DB",
       "database_name": "midnight-invoice",
-      // PLACEHOLDER: replace with the id printed by `wrangler d1 create midnight-invoice`.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "cae31a41-6172-4467-8d9d-207f6beac1d8",
       "migrations_dir": "migrations"
     }
   ],
@@ -32,6 +40,13 @@
     // Token polling and user-code lookups: 30 requests / 60 s per client IP and route.
     { "name": "RATE_LIMIT_POLL", "namespace_id": "4202", "simple": { "limit": 30, "period": 60 } }
   ],
+  // Cron triggers: dispatched to the job registry in server/scheduled.ts (keep in sync with its CRON_SCHEDULES).
+  "triggers": { "crons": ["17 * * * *", "43 3 * * *", "7 * * * *"] },
+  // Workers version metadata (id/tag/timestamp of the running version), shown in the operator console.
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
+  // Custom domain (Cloudflare creates the DNS record and certificate). The workers.dev address stays on too.
+  "routes": [{ "pattern": "midnight-invoice.migokartel.xyz", "custom_domain": true }],
+  "workers_dev": true,
   "vars": {
     // Public base URL used in agent verification links. Empty = use the request origin.
     "APP_URL": ""

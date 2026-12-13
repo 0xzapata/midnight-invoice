@@ -4,19 +4,46 @@
  */
 import type { Actor, Invoice } from './types/invoice';
 import type { DefaultSettings } from './settings';
+import type { Client } from './types/client';
+import type { InvoiceTemplate } from './types/template';
+import type { InvoiceStatus, InvoiceSummary } from './invoice-status';
+import type { RecurringAutoAction, RecurringFrequency, RecurringSchedule } from './recurring';
+export type { ActivityAction, ActivityActor, ActivityChanges, ActivityEntry, ActivityEntityType, ActivitySource, ListActivityResponse } from './activity';
 
 export const API_BASE_PATH = '/api/v1';
 export const MCP_PATH = '/api/mcp';
 
 /** Permissions an agent can be granted. A workspace token implicitly has all of them. */
-export const SCOPES = ['invoices:read', 'invoices:write', 'invoices:delete', 'settings:read'] as const;
+export const SCOPES = [
+  'invoices:read',
+  'invoices:write',
+  'invoices:delete',
+  'settings:read',
+  'clients:read',
+  'clients:write',
+  'templates:read',
+  'templates:write',
+  'activity:read',
+  'invoices:send',
+  'recurring:read',
+  'recurring:write',
+] as const;
 export type Scope = (typeof SCOPES)[number];
 
 export const SCOPE_DESCRIPTIONS: Record<Scope, string> = {
   'invoices:read': 'List and read invoices, next invoice number, download PDFs',
-  'invoices:write': 'Create and update invoices',
+  'invoices:write': 'Create and update invoices, including status changes (mark sent, paid or void)',
   'invoices:delete': 'Delete invoices',
   'settings:read': 'Read the default sender settings',
+  'clients:read': 'List, search and read saved clients; bill invoices to a saved client (clientId)',
+  'clients:write': 'Create, update, archive and delete saved clients (never changes existing invoices)',
+  'templates:read': 'List and read invoice templates; with invoices:write, create invoices from a template',
+  'templates:write': 'Create, update, archive and delete invoice templates (never changes existing invoices)',
+  'activity:read': "Read this agent's own entries in the workspace activity log (never other agents' or the user's)",
+  'invoices:send': 'Email invoices (PDF attached) to the client on file; sending a draft marks it sent',
+  'recurring:read': 'List and read recurring invoice schedules, their upcoming dates and generated-invoice history',
+  'recurring:write':
+    'Create, update, pause, resume, run and delete recurring invoice schedules (creating, changing, resuming or running one also needs invoices:write and templates:read, plus clients:read for a client). Never automatic emailing: only the user can turn that on',
 };
 
 /** Credential prefixes (all secrets are 256-bit random, base64url). */
@@ -52,7 +79,25 @@ export type ApiErrorCode =
   | 'slow_down'
   | 'access_denied'
   | 'expired_token'
-  | 'invalid_grant';
+  | 'invalid_grant'
+  // Invoice status change not allowed from the current status (HTTP 409)
+  | 'invalid_status_transition'
+  // Recurring invoices: a per-workspace limit was reached (HTTP 409); generation is switched off (HTTP 503)
+  | 'limit_reached'
+  | 'recurring_disabled'
+  // Set by the site operator (operator console)
+  | 'maintenance'
+  | 'workspace_suspended'
+  | 'registration_closed'
+  // New workspaces require a signed-in account (operator setting, see user accounts)
+  | 'account_required'
+  // Sending invoices by email (POST /invoices/:id/send)
+  | 'email_not_configured'
+  | 'email_send_failed'
+  | 'recipient_not_allowed'
+  | 'invoice_needs_review'
+  | 'account_required_for_email'
+  | 'idempotency_conflict';
 
 export interface ApiErrorBody {
   error: {
@@ -163,6 +208,8 @@ export interface AgentSummary {
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
+  /** How the agent connected: an API key (device flow) or OAuth (MCP clients). */
+  connection?: 'api_key' | 'oauth';
 }
 
 export interface ListAgentsResponse {
@@ -195,6 +242,32 @@ export interface ApiInvoice extends Invoice {
   subtotal: number;
   taxAmount: number;
   total: number;
+  /** Stored status; invoices saved before statuses existed read as `draft`. */
+  status: InvoiceStatus;
+  sentAt: string | null;
+  paidAt: string | null;
+  /** Derived: status `sent` and dueDate before today (UTC). Never stored. */
+  isOverdue: boolean;
+  /** Derived: whole days past dueDate (0 unless overdue). */
+  daysOverdue: number;
+}
+
+/** `status` filter values of GET /invoices: the stored statuses plus the virtual `overdue`. */
+export type InvoiceStatusFilter = InvoiceStatus | 'overdue';
+
+/** GET /api/v1/invoices/summary (amounts grouped by currency, never summed across currencies). */
+export type InvoiceSummaryResponse = InvoiceSummary;
+
+/** POST /api/v1/invoices/:id/mark-paid (optional body) */
+export interface MarkPaidRequest {
+  /** Payment date, YYYY-MM-DD. Defaults to today (UTC). */
+  paidAt?: string;
+}
+
+/** POST /api/v1/invoices/:id/mark-sent (optional body) */
+export interface MarkSentRequest {
+  /** Date sent, YYYY-MM-DD. Defaults to the existing sentAt, else today (UTC). */
+  sentAt?: string;
 }
 
 /** GET /api/v1/invoices */
@@ -221,7 +294,8 @@ export interface NextInvoiceNumberResponse {
 
 /**
  * Body of POST /api/v1/invoices and PUT /api/v1/invoices/:id. Every field the
- * Invoice has, all optional except `toName` and `lineItems`; missing sender
+ * Invoice has, all optional except `lineItems` and `toName` (which may be
+ * omitted when `clientId` is given: the client fills it); missing sender
  * fields, currency, tax rate and payment details come from workspace settings,
  * `issueDate` defaults to today (UTC), line-item ids are generated, and a
  * missing `invoiceNumber` is allocated atomically (INV-0001, INV-0002, …).
@@ -235,7 +309,7 @@ export interface InvoiceInput {
   fromName?: string;
   fromAddress?: string;
   fromEmail?: string;
-  toName: string;
+  toName?: string;
   toAddress?: string;
   toEmail?: string;
   lineItems: { id?: string; description: string; quantity: number; price: number }[];
@@ -243,8 +317,30 @@ export interface InvoiceInput {
   notes?: string;
   paymentDetails?: string;
   currency?: string;
+  /**
+   * Status (default `draft` on create; omitted on PUT/PATCH = unchanged).
+   * PATCH enforces the transition rules; PUT (full replace, used by sync) accepts any status.
+   * sentAt/paidAt (YYYY-MM-DD) default to today when the status needs them.
+   */
+  status?: InvoiceStatus;
+  sentAt?: string | null;
+  paidAt?: string | null;
   /** PUT only: preserved when the PUT creates the invoice (browser sync). */
   createdAt?: string;
+  /**
+   * Bill to a saved client (requires `clients:read` when it is set or changed).
+   * Omitted to-fields are filled from the client; see AGENT_API.md "Billing a
+   * saved client" for the defaults order. `null` unlinks (PATCH).
+   */
+  clientId?: string | null;
+  /**
+   * The template the invoice was created from: a reference only (set by
+   * POST /templates/:id/instantiate and kept by sync; never applies the
+   * template). `null` clears it (PATCH).
+   */
+  templateId?: string | null;
+  /** The recurring schedule that generated the invoice: a reference only (set by the generator, kept by sync). */
+  recurringId?: string | null;
 }
 
 /** Body of PATCH /api/v1/invoices/:id — any subset of fields; lineItems replaces the whole list. */
@@ -269,4 +365,311 @@ export type PutSettingsRequest = DefaultSettings;
 export interface HealthResponse {
   status: 'ok';
   time: string;
+}
+
+// ---------------------------------------------------------------------------
+// Clients
+// ---------------------------------------------------------------------------
+
+/** A saved client as returned by the API: the app's Client plus server metadata. */
+export interface ApiClientRecord extends Client {
+  defaultCurrency: string | null;
+  defaultTaxRate: number | null;
+  paymentTermsDays: number | null;
+  notes: string;
+  archivedAt: string | null;
+  updatedAt: string;
+  deletedAt: string | null;
+  revision: number;
+  createdBy: Actor;
+  updatedBy: Actor;
+  /** Live invoices that reference this client. Only present for credentials with `invoices:read`. */
+  invoiceCount?: number;
+}
+
+/** GET /api/v1/clients (same paging and sync contract as GET /invoices). */
+export interface ListClientsResponse {
+  clients: ApiClientRecord[];
+  syncedAt: string;
+  hasMore: boolean;
+  next: { updated_since: string; after_id: string } | null;
+}
+
+export interface ClientResponse {
+  client: ApiClientRecord;
+}
+
+/** Body of POST /api/v1/clients and PUT /api/v1/clients/:id. Only `name` is required. */
+export interface ClientInput {
+  name: string;
+  email?: string;
+  address?: string;
+  defaultCurrency?: string | null;
+  defaultTaxRate?: number | null;
+  paymentTermsDays?: number | null;
+  notes?: string;
+  /** ISO timestamp to archive, null to unarchive. */
+  archivedAt?: string | null;
+  /** PUT only: preserved when the PUT creates the client (browser sync). */
+  createdAt?: string;
+}
+
+/** Body of PATCH /api/v1/clients/:id — any subset of fields. */
+export type ClientPatch = Partial<Omit<ClientInput, 'createdAt'>>;
+
+// ---------------------------------------------------------------------------
+// Templates
+// ---------------------------------------------------------------------------
+
+/** An invoice template as returned by the API: the app's InvoiceTemplate plus server metadata. */
+export interface ApiTemplate extends InvoiceTemplate {
+  updatedAt: string;
+  deletedAt: string | null;
+  revision: number;
+  createdBy: Actor;
+  updatedBy: Actor;
+}
+
+/** GET /api/v1/templates (same paging and sync contract as GET /invoices). */
+export interface ListTemplatesResponse {
+  templates: ApiTemplate[];
+  syncedAt: string;
+  hasMore: boolean;
+  next: { updated_since: string; after_id: string } | null;
+}
+
+export interface TemplateResponse {
+  template: ApiTemplate;
+}
+
+/** Body of POST /api/v1/templates and PUT /api/v1/templates/:id. Only `name` is required. */
+export interface TemplateInput {
+  name: string;
+  description?: string;
+  /** Default saved client (requires clients:read when set or changed). */
+  clientId?: string | null;
+  /** Line ids are generated when omitted. Descriptions may contain placeholders. */
+  lineItems?: { id?: string; description: string; quantity: number; price: number }[];
+  taxRate?: number | null;
+  currency?: string | null;
+  notes?: string;
+  paymentDetails?: string;
+  paymentTermsDays?: number | null;
+  invoiceNamePattern?: string;
+  /** ISO timestamp to archive, null to unarchive. */
+  archivedAt?: string | null;
+  /** PUT only: preserved when the PUT creates the template (browser sync). */
+  createdAt?: string;
+}
+
+/** Body of PATCH /api/v1/templates/:id — any subset; lineItems replaces the list. */
+export type TemplatePatch = Partial<Omit<TemplateInput, 'createdAt'>>;
+
+/**
+ * Body of POST /api/v1/templates/:id/instantiate (optional). Any InvoiceInput
+ * field except status/sentAt/paidAt/createdAt/templateId; each one given wins
+ * over the template. `clientId: null` bills no saved client.
+ */
+export type InstantiateTemplateRequest = Partial<Omit<InvoiceInput, 'status' | 'sentAt' | 'paidAt' | 'createdAt' | 'templateId'>>;
+
+/** POST /api/v1/templates/:id/instantiate → 201 */
+export interface InstantiateTemplateResponse {
+  /** The new draft invoice (independent of the template; records templateId). */
+  invoice: ApiInvoice;
+  template: { id: string; name: string; revision: number };
+  placeholders: {
+    /** `{{names}}` that are not placeholders; left in the text as typed. */
+    unknown: string[];
+    /** Known placeholders without a value (e.g. client_name with no client); left in the text. */
+    unresolved: string[];
+  };
+  /** Human-readable notes, e.g. the template's client was deleted and was not used. */
+  warnings: string[];
+}
+
+// ---------------------------------------------------------------------------
+// Email (POST /invoices/:id/send, GET /invoices/:id/emails)
+// ---------------------------------------------------------------------------
+
+export type EmailStatus = 'queued' | 'sent' | 'failed';
+
+/** One send attempt of an invoice (newest first in GET /invoices/:id/emails). */
+export interface InvoiceEmail {
+  id: string;
+  invoiceId: string;
+  to: string;
+  cc: string[];
+  subject: string;
+  status: EmailStatus;
+  /** Set when status is `failed`. */
+  error: { code: string; message: string } | null;
+  sentBy: Actor;
+  /** True when this send moved the invoice from draft to sent. */
+  statusChanged: boolean;
+  createdAt: string;
+  sentAt: string | null;
+}
+
+/**
+ * Body of POST /api/v1/invoices/:id/send (all optional). Send an
+ * `Idempotency-Key` header to make retries safe.
+ */
+export interface SendInvoiceEmailRequest {
+  /** Recipient. Defaults to the invoice's toEmail. Agents may only use the invoice's toEmail. */
+  to?: string;
+  /** Extra recipients (workspace token only, max 3). Agents may only cc the workspace's own fromEmail. */
+  cc?: string[];
+  /** Shortcut for cc = [the workspace's fromEmail]. */
+  ccMe?: boolean;
+  /** Plain text, one line, max 200 characters. Defaults to "Invoice <number> from <sender>". */
+  subject?: string;
+  /** Plain text (no HTML), max 2000 characters; replaces the default greeting. */
+  message?: string;
+  /** Colour theme of the attached PDF. Defaults to the server setting (light). */
+  theme?: 'light' | 'dark';
+}
+
+/** POST /api/v1/invoices/:id/send → 200 */
+export interface SendInvoiceEmailResponse {
+  email: InvoiceEmail;
+  invoice: ApiInvoice;
+  /** True when the invoice was a draft and is now `sent` (sentAt = today, UTC). */
+  statusChanged: boolean;
+  /** True when this answer replays an earlier request with the same Idempotency-Key (nothing was sent again). */
+  replayed: boolean;
+}
+
+/** GET /api/v1/invoices/:id/emails */
+export interface ListInvoiceEmailsResponse {
+  emails: InvoiceEmail[];
+  /** Whether this server can send email right now, and how. */
+  delivery: {
+    configured: boolean;
+    /** Sending address (fixed by the server), e.g. invoices@mail.example.org; null when not set. */
+    fromAddress: string | null;
+    /** Service name in the From display name: recipients see "<invoice fromName> via <fromName>". */
+    fromName: string;
+    pdfTheme: 'light' | 'dark';
+    /** True when this workspace cannot send because the server only lets signed-in accounts send (403 account_required_for_email). */
+    accountRequired: boolean;
+    /** Minimum minutes between two sends of the same invoice. */
+    cooldownMinutes: number;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Needs your review (workspace / device token only)
+// ---------------------------------------------------------------------------
+
+/** Fields an agent can write that the user must confirm before agents (or automatic emails) use them. */
+export type ReviewField = 'fromName' | 'fromEmail' | 'paymentDetails' | 'toEmail';
+
+/** GET /api/v1/reviews: agent-written data the user has not confirmed (newest first, at most 200 of each). */
+export interface ListReviewsResponse {
+  invoices: {
+    id: string;
+    invoiceNumber: string;
+    /** Send it as If-Match to POST /invoices/:id/review. */
+    revision: number;
+    /** The agent that last changed these fields, when known. */
+    agentName: string | null;
+    /** Each field that needs review: its current value and, when an agent changed it, the value before. */
+    fields: { field: ReviewField; value: string; previous: string | null }[];
+  }[];
+  /** Clients whose email address the user never entered (an agent wrote it). */
+  clients: { id: string; name: string; email: string; revision: number; agentName: string | null }[];
+}
+
+/** POST /api/v1/invoices/:id/review → 200 */
+export interface ReviewInvoiceResponse {
+  invoice: ApiInvoice;
+  /** The fields this review approved (empty when nothing needed it). */
+  approved: ReviewField[];
+}
+
+/** POST /api/v1/clients/:id/review → 200 */
+export interface ReviewClientResponse {
+  client: ApiClientRecord;
+  /** False when the address was already confirmed. */
+  confirmed: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Recurring invoices (types and calendar rules: shared/recurring.ts)
+// ---------------------------------------------------------------------------
+
+export type {
+  RecurringAutoAction,
+  RecurringError,
+  RecurringFrequency,
+  RecurringOverrides,
+  RecurringSchedule,
+  RecurringScheduleConfig,
+  RecurringStatus,
+} from './recurring';
+
+/** GET /api/v1/recurring */
+export interface ListRecurringResponse {
+  recurring: RecurringSchedule[];
+  /** Whether the `send_email` auto action can be turned on (email set up on this server), and why not. */
+  email: { configured: boolean; reason: string | null };
+}
+
+export interface RecurringResponse {
+  recurring: RecurringSchedule;
+}
+
+/** Body of POST /api/v1/recurring and PUT /api/v1/recurring/:id. */
+export interface RecurringInput {
+  name: string;
+  templateId: string;
+  clientId?: string | null;
+  frequency: RecurringFrequency;
+  startDate: string;
+  /** IANA time zone (default UTC); the app sends the browser's. */
+  timezone?: string;
+  endDate?: string | null;
+  maxOccurrences?: number | null;
+  autoAction?: RecurringAutoAction;
+  overrides?: { notes?: string | null; taxRate?: number | null };
+  /** POST only: create the schedule paused. */
+  status?: 'active' | 'paused';
+}
+
+/** Body of PATCH /api/v1/recurring/:id — any subset; `overrides` is merged. */
+export type RecurringPatch = Partial<Omit<RecurringInput, 'status'>>;
+
+/** GET /api/v1/recurring/:id/preview */
+export interface RecurringPreviewResponse {
+  recurring: RecurringSchedule;
+  /** Next run dates (YYYY-MM-DD in the schedule's time zone), respecting the end conditions. */
+  upcoming: string[];
+  /** The next invoice as it would be generated now (placeholders resolved for its run date), or null when nothing is due any more or it cannot be built. */
+  nextInvoice: (Omit<InvoiceInput, 'lineItems'> & { lineItems: { id: string; description: string; quantity: number; price: number }[]; subtotal: number; taxAmount: number; total: number }) | null;
+  placeholders: { unknown: string[]; unresolved: string[] };
+  warnings: string[];
+  /** Why the next invoice cannot be generated right now (same codes as lastError), or null. */
+  problem: { code: string; message: string } | null;
+}
+
+/** POST /api/v1/recurring/:id/run-now (optional body) */
+export interface RunRecurringNowRequest {
+  /** The period to generate (must be the schedule's nextRunDate). Retrying with the same period never generates twice. */
+  period?: string;
+}
+
+/** POST /api/v1/recurring/:id/run-now → 201 (generated) or 200 (that period was already generated) */
+export interface RunRecurringNowResponse {
+  period: string;
+  generated: boolean;
+  /** The period's invoice (null if it was deleted since). */
+  invoice: ApiInvoice | null;
+  recurring: RecurringSchedule;
+}
+
+/** POST /api/v1/recurring/:id/approve-email (workspace token only) → 200 */
+export interface ApproveRecurringEmailResponse {
+  recurring: RecurringSchedule;
+  /** True when an email held for review went out right away. */
+  emailed: boolean;
 }

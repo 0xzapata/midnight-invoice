@@ -8,6 +8,12 @@
 import {
   API_BASE_PATH,
   type AgentRegistrationPreview,
+  type ClientInput,
+  type ClientResponse,
+  type ListClientsResponse,
+  type ListTemplatesResponse,
+  type TemplateInput,
+  type TemplateResponse,
   type ApiErrorBody,
   type ApproveAgentResponse,
   type CreateWorkspaceResponse,
@@ -17,10 +23,18 @@ import {
   type InvoiceResponse,
   type ListAgentsResponse,
   type ListInvoicesResponse,
+  type ListInvoiceEmailsResponse,
+  type ListReviewsResponse,
+  type ReviewClientResponse,
+  type ReviewInvoiceResponse,
+  type SendInvoiceEmailRequest,
+  type SendInvoiceEmailResponse,
+  type ListActivityResponse,
   type PutSettingsRequest,
   type Scope,
   type SettingsResponse,
 } from '../../../shared/api';
+import type { OAuthDecisionResponse, OAuthRequestPreview } from '../../../shared/oauth';
 import { ApiError, NetworkError, parseRetryAfter } from './errors';
 
 export interface ApiClientOptions {
@@ -46,11 +60,41 @@ export interface ListInvoicesParams {
   limit?: number;
 }
 
+/** Filters of GET /activity (see AGENT_API.md "Activity log"). */
+export interface ActivityParams {
+  /** `user`, `system` or `agent:<id>` (who did it). */
+  actor?: string;
+  /** Entries by or about this agent. */
+  agentId?: string;
+  /** Action codes or prefixes (OR). */
+  action?: readonly string[];
+  entityType?: string;
+  entityId?: string;
+  since?: string;
+  until?: string;
+  before?: string;
+  limit?: number;
+}
+
+const activityQuery = (p: ActivityParams) => ({
+  actor: p.actor,
+  agent_id: p.agentId,
+  action: p.action?.length ? p.action.join(',') : undefined,
+  entity_type: p.entityType,
+  entity_id: p.entityId,
+  since: p.since,
+  until: p.until,
+  before: p.before,
+  limit: p.limit,
+});
+
 export interface WritePreconditions {
   /** Last known revision: the write fails with 412 if the invoice changed meanwhile. */
   ifMatch?: number;
   /** Create only: 412 if the id already exists. */
   ifNoneMatch?: boolean;
+  /** Part of a bulk upload (joining a workspace): batch id sent as `X-Midnight-Sync` so the activity log summarises it. */
+  bulkUpload?: string;
 }
 
 const encode = (segment: string) => encodeURIComponent(segment);
@@ -122,6 +166,7 @@ export function createApiClient({ getToken, onUnauthorized, fetchImpl }: ApiClie
     const headers: Record<string, string> = {};
     if (pre.ifMatch !== undefined) headers['if-match'] = `"${pre.ifMatch}"`;
     if (pre.ifNoneMatch) headers['if-none-match'] = '*';
+    if (pre.bulkUpload) headers['x-midnight-sync'] = `bulk-upload; batch=${pre.bulkUpload}`;
     return headers;
   };
 
@@ -150,6 +195,52 @@ export function createApiClient({ getToken, onUnauthorized, fetchImpl }: ApiClie
     deleteInvoice: (id: string, pre?: WritePreconditions) =>
       request<void>('DELETE', `/invoices/${encode(id)}`, { headers: preconditionHeaders(pre) }),
 
+    // Email (server-side feature: needs cloud sync and an uploaded invoice)
+    sendInvoiceEmail: (id: string, body: SendInvoiceEmailRequest, idempotencyKey: string) =>
+      request<SendInvoiceEmailResponse>('POST', `/invoices/${encode(id)}/send`, { body, headers: { 'idempotency-key': idempotencyKey } }),
+    listInvoiceEmails: (id: string) => request<ListInvoiceEmailsResponse>('GET', `/invoices/${encode(id)}/emails`),
+
+    // "Needs your review": agent-written sender details / addresses the user confirms explicitly
+    listReviews: () => request<ListReviewsResponse>('GET', '/reviews'),
+    reviewInvoice: (id: string, revision: number) =>
+      request<ReviewInvoiceResponse>('POST', `/invoices/${encode(id)}/review`, { headers: preconditionHeaders({ ifMatch: revision }) }),
+    reviewClient: (id: string, revision: number) =>
+      request<ReviewClientResponse>('POST', `/clients/${encode(id)}/review`, { headers: preconditionHeaders({ ifMatch: revision }) }),
+
+    // Clients
+    listClients: (p: ListInvoicesParams & { q?: string } = {}) =>
+      request<ListClientsResponse>('GET', '/clients', {
+        query: {
+          q: p.q,
+          updated_since: p.updatedSince,
+          after_id: p.afterId,
+          include_deleted: p.includeDeleted ? 'true' : undefined,
+          limit: p.limit,
+        },
+      }),
+    getClient: (id: string) => request<ClientResponse>('GET', `/clients/${encode(id)}`),
+    putClient: (id: string, body: ClientInput, pre?: WritePreconditions) =>
+      request<ClientResponse>('PUT', `/clients/${encode(id)}`, { body, headers: preconditionHeaders(pre) }),
+    deleteClient: (id: string, pre?: WritePreconditions) =>
+      request<void>('DELETE', `/clients/${encode(id)}`, { headers: preconditionHeaders(pre) }),
+
+    // Templates
+    listTemplates: (p: ListInvoicesParams & { q?: string } = {}) =>
+      request<ListTemplatesResponse>('GET', '/templates', {
+        query: {
+          q: p.q,
+          updated_since: p.updatedSince,
+          after_id: p.afterId,
+          include_deleted: p.includeDeleted ? 'true' : undefined,
+          limit: p.limit,
+        },
+      }),
+    getTemplate: (id: string) => request<TemplateResponse>('GET', `/templates/${encode(id)}`),
+    putTemplate: (id: string, body: TemplateInput, pre?: WritePreconditions) =>
+      request<TemplateResponse>('PUT', `/templates/${encode(id)}`, { body, headers: preconditionHeaders(pre) }),
+    deleteTemplate: (id: string, pre?: WritePreconditions) =>
+      request<void>('DELETE', `/templates/${encode(id)}`, { headers: preconditionHeaders(pre) }),
+
     // Settings
     getSettings: () => request<SettingsResponse>('GET', '/settings'),
     putSettings: (settings: PutSettingsRequest) => request<SettingsResponse>('PUT', '/settings', { body: settings }),
@@ -161,6 +252,16 @@ export function createApiClient({ getToken, onUnauthorized, fetchImpl }: ApiClie
     denyRegistration: (userCode: string) => request<DenyAgentResponse>('POST', `/agents/registrations/${encode(userCode)}/deny`),
     listAgents: () => request<ListAgentsResponse>('GET', '/agents'),
     revokeAgent: (id: string) => request<void>('DELETE', `/agents/${encode(id)}`),
+
+    // OAuth consent (MCP clients)
+    getOAuthRequest: (id: string) => request<OAuthRequestPreview>('GET', `/oauth/requests/${encode(id)}`),
+    approveOAuthRequest: (id: string, scopes: Scope[]) =>
+      request<OAuthDecisionResponse>('POST', `/oauth/requests/${encode(id)}/approve`, { body: { scopes } }),
+    denyOAuthRequest: (id: string) => request<OAuthDecisionResponse>('POST', `/oauth/requests/${encode(id)}/deny`),
+    // Activity log
+    listActivity: (p: ActivityParams = {}) => request<ListActivityResponse>('GET', '/activity', { query: activityQuery(p) }),
+    listAgentActivity: (id: string, p: Omit<ActivityParams, 'agentId'> = {}) =>
+      request<ListActivityResponse>('GET', `/agents/${encode(id)}/activity`, { query: activityQuery(p) }),
   };
 }
 

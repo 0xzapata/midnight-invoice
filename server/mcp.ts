@@ -28,12 +28,22 @@ import { hasScope, requireScope, type Principal } from './auth';
 import type { AppDeps } from './deps';
 import type { Repository } from './db/repository';
 import { ApiError } from './errors';
-import { renderInvoicePdf, pdfFilename } from './pdf/render';
+import { pdfFilename } from './pdf/render';
 import { DEFAULT_INVOICE_THEME, INVOICE_THEMES } from '@/components/invoice/invoiceTheme';
 import { invoiceInputSchema, invoicePatchSchema, isoDateTime, LIMITS } from './schemas';
 import * as invoices from './services/invoices';
+import { registerClientTools } from './mcpClients';
+import { registerTemplateTools } from './mcpTemplates';
+import { registerStatusTools, statusListFilters } from './mcpStatusTools';
+import { registerEmailTools } from './mcpEmailTools';
+import { registerActivityTools } from './mcpActivity';
+import { registerRecurringTools } from './recurring/mcp';
+import { MCP_TOOL_NAMES } from './mcpToolNames';
+import type { ActivityRequest } from './services/activity';
+import { downloadInvoicePdf } from './services/invoicePdf';
+import { APP_VERSION } from '../shared/version';
 
-export const MCP_SERVER_INFO = { name: 'midnight-invoice', version: '1.0.0' };
+export const MCP_SERVER_INFO = { name: 'midnight-invoice', version: APP_VERSION };
 
 const FIELD_DOCS: Record<string, string> = {
   invoiceNumber: 'Invoice number, e.g. "INV-0042". Omit on create to allocate the next number automatically.',
@@ -43,14 +53,21 @@ const FIELD_DOCS: Record<string, string> = {
   fromName: 'Sender name/company. Defaults to workspace settings.',
   fromAddress: 'Sender address (multi-line allowed). Defaults to workspace settings.',
   fromEmail: 'Sender email. Defaults to workspace settings.',
-  toName: 'Client name/company.',
-  toAddress: 'Client address (multi-line allowed).',
-  toEmail: 'Client email.',
+  toName: 'Client name/company. Omit when clientId is given to use the saved client’s name.',
+  toAddress: 'Client address (multi-line allowed). Omit when clientId is given to use the saved client’s address.',
+  toEmail: 'Client email. Omit when clientId is given to use the saved client’s email.',
   lineItems: `Line items (1-${LIMITS.maxLineItems}). Each: description, quantity >= 0, unit price >= 0; id is generated if omitted.`,
   taxRate: 'Tax rate in percent (0-100). Defaults to workspace settings.',
   notes: 'Free-text notes printed on the invoice.',
   paymentDetails: 'Payment instructions (bank, IBAN, …). Defaults to workspace settings.',
   currency: 'ISO 4217 currency code, e.g. USD or EUR. Defaults to workspace settings.',
+  clientId:
+    'Id of a saved client to bill (from list_clients / get_client; requires clients:read). Look the client up first — never invent an address. ' +
+    'Omitted toName/toAddress/toEmail are filled from the client, and omitted currency/taxRate/dueDate from its defaults before the workspace settings. ' +
+    'null unlinks (update only).',
+  status: 'Invoice status: draft (default), sent, paid or void. To change the status of an existing invoice prefer set_invoice_status.',
+  sentAt: 'Date the invoice was sent, YYYY-MM-DD. Defaults to today when status is sent.',
+  paidAt: 'Date the invoice was paid, YYYY-MM-DD. Defaults to today when status is paid.',
 };
 
 function describeShape<T extends z.ZodRawShape>(shape: T): T {
@@ -59,7 +76,7 @@ function describeShape<T extends z.ZodRawShape>(shape: T): T {
   ) as T;
 }
 
-const createInput = z.object(describeShape(invoiceInputSchema.omit({ createdAt: true, id: true }).shape));
+const createInput = z.object(describeShape(invoiceInputSchema.omit({ createdAt: true, id: true, templateId: true }).shape));
 const updateInput = z.object({
   id: z.string().describe('Invoice id (UUID).'),
   expected_revision: z
@@ -67,13 +84,26 @@ const updateInput = z.object({
     .int()
     .optional()
     .describe('Optional optimistic-concurrency check: fail if the invoice revision changed since you read it.'),
-  ...describeShape(invoicePatchSchema.omit({ id: true }).shape),
+  ...describeShape(invoicePatchSchema.omit({ id: true, templateId: true }).shape),
 });
 const idInput = z.object({ id: z.string().describe('Invoice id (UUID).') });
 const listInput = z.object({
   updated_since: isoDateTime.optional().describe('Only invoices changed at or after this ISO timestamp.'),
   include_deleted: z.boolean().optional().describe('Include soft-deleted invoices (tombstones). Default false.'),
   limit: z.number().int().min(1).max(LIMITS.listMax).optional().describe(`Max results (default ${LIMITS.listMax}).`),
+  ...statusListFilters,
+  client_id: z
+    .string()
+    .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, 'Must be a client id (UUID)')
+    .transform((v) => v.toLowerCase())
+    .optional()
+    .describe('Only invoices billed to this saved client (id from list_clients).'),
+  recurring_id: z
+    .string()
+    .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, 'Must be a recurring schedule id (UUID)')
+    .transform((v) => v.toLowerCase())
+    .optional()
+    .describe('Only invoices generated by this recurring schedule (id from list_recurring).'),
 });
 
 function json(value: unknown): CallToolResult {
@@ -94,15 +124,20 @@ function toolError(error: unknown, deps: AppDeps): CallToolResult {
 interface McpRequestEnv {
   principal: Principal;
   baseUrl: string;
+  activity?: ActivityRequest;
 }
 
 function buildServer(deps: AppDeps, repo: Repository, env: McpRequestEnv): McpServer {
   const { principal, baseUrl } = env;
-  const ctx: invoices.ServiceContext = { repo, deps, principal };
+  // One server per request; `activity.tool` is set per tool call for the activity log.
+  const ctx: invoices.ServiceContext = { repo, deps, principal, activity: env.activity ? { ...env.activity, source: 'mcp' } : undefined };
   const server = new McpServer(MCP_SERVER_INFO, {
     instructions:
       'Midnight Invoice: create, read, update and delete invoices in the workspace that approved this agent. ' +
       'Amounts are numbers in the invoice currency; totals (subtotal, taxAmount, total) are computed by the server. ' +
+      'To invoice a saved client, find it with list_clients and pass its id as clientId instead of typing its details. ' +
+      'When the user mentions an invoice template or a recurring invoice, find it with list_templates and use create_invoice_from_template. ' +
+      'To bill something automatically every week, month, quarter or year, set up a recurring schedule (list_recurring, create_recurring) after confirming cadence, start date and time zone with the user. ' +
       'Only tools allowed by your scopes are listed.',
   });
 
@@ -112,6 +147,7 @@ function buildServer(deps: AppDeps, repo: Repository, env: McpRequestEnv): McpSe
     config: { title: string; description: string; inputSchema: S; annotations: Record<string, boolean> },
     run: (args: z.infer<S>) => Promise<CallToolResult>,
   ) => {
+    MCP_TOOL_NAMES.add(name);
     if (!hasScope(principal, scope)) return; // hidden from tools/list, unknown on tools/call
     server.registerTool(
       name,
@@ -124,6 +160,7 @@ function buildServer(deps: AppDeps, repo: Repository, env: McpRequestEnv): McpSe
       (async (args: z.infer<S>) => {
         try {
           requireScope(principal, scope);
+          if (ctx.activity) ctx.activity.tool = name;
           return await run(args);
         } catch (error) {
           return toolError(error, deps);
@@ -138,7 +175,8 @@ function buildServer(deps: AppDeps, repo: Repository, env: McpRequestEnv): McpSe
     {
       title: 'List invoices',
       description:
-        'List invoices in the workspace, oldest change first, with computed totals. Soft-deleted invoices are excluded unless include_deleted is true.',
+        'List invoices in the workspace, oldest change first, with computed totals, status and overdue days. Soft-deleted invoices are excluded unless include_deleted is true. ' +
+        'Filter with status (e.g. ["overdue"] for unpaid invoices past their due date, ["sent","overdue"] for everything unpaid), due_before, due_after and client.',
       inputSchema: listInput,
       annotations: { readOnlyHint: true },
     },
@@ -148,6 +186,7 @@ function buildServer(deps: AppDeps, repo: Repository, env: McpRequestEnv): McpSe
           updatedSince: args.updated_since,
           includeDeleted: args.include_deleted,
           limit: args.limit,
+          filters: invoices.listFiltersOf(args),
         }),
       ),
   );
@@ -165,7 +204,8 @@ function buildServer(deps: AppDeps, repo: Repository, env: McpRequestEnv): McpSe
     {
       title: 'Create invoice',
       description:
-        'Create an invoice. Only toName and lineItems are required: sender fields, currency, tax rate and payment details default to the workspace settings, issueDate to today, and the invoice number is allocated automatically when omitted.',
+        'Create an invoice. Only lineItems and the client are required: pass clientId of a saved client (look it up with list_clients first; do not invent an address) or toName. ' +
+        'Sender fields, currency, tax rate and payment details default to the client’s defaults and then the workspace settings, issueDate to today, and the invoice number is allocated automatically when omitted.',
       inputSchema: createInput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
@@ -178,7 +218,7 @@ function buildServer(deps: AppDeps, repo: Repository, env: McpRequestEnv): McpSe
     {
       title: 'Update invoice',
       description:
-        'Update some fields of an invoice; fields you omit are kept. lineItems, if given, replaces the whole list. Pass expected_revision to avoid overwriting concurrent changes.',
+        'Update some fields of an invoice; fields you omit are kept. lineItems, if given, replaces the whole list. Setting clientId to another saved client (look it up first) also refills toName/toAddress/toEmail you omit. Pass expected_revision to avoid overwriting concurrent changes.',
       inputSchema: updateInput,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     },
@@ -241,8 +281,7 @@ function buildServer(deps: AppDeps, repo: Repository, env: McpRequestEnv): McpSe
       annotations: { readOnlyHint: true },
     },
     async ({ id, theme }) => {
-      const invoice = await invoices.getInvoice(ctx, id);
-      const bytes = await renderInvoicePdf(invoice, deps.readAsset, theme ?? DEFAULT_INVOICE_THEME);
+      const { invoice, bytes } = await downloadInvoicePdf(ctx, id, theme ?? DEFAULT_INVOICE_THEME);
       const url = `${baseUrl}${API_BASE_PATH}/invoices/${invoice.id}/pdf${theme ? `?theme=${theme}` : ''}`;
       let binary = '';
       for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -250,13 +289,23 @@ function buildServer(deps: AppDeps, repo: Repository, env: McpRequestEnv): McpSe
         content: [
           {
             type: 'text',
-            text: `PDF for ${invoice.invoiceNumber} (${bytes.length} bytes, ${pdfFilename(invoice.invoiceNumber)}). Download URL (requires the same Authorization header): ${url}`,
+            text:
+              principal.type === 'agent' && principal.credential === 'oauth'
+                ? `PDF for ${invoice.invoiceNumber} (${bytes.length} bytes, ${pdfFilename(invoice.invoiceNumber)}), embedded below. (The REST download URL ${url} needs an agent API key; OAuth tokens only work on this MCP endpoint.)`
+                : `PDF for ${invoice.invoiceNumber} (${bytes.length} bytes, ${pdfFilename(invoice.invoiceNumber)}). Download URL (requires the same Authorization header): ${url}`,
           },
           { type: 'resource', resource: { uri: url, mimeType: 'application/pdf', blob: btoa(binary) } },
         ],
       };
     },
   );
+
+  registerClientTools(tool, ctx);
+  registerTemplateTools(tool, ctx);
+  registerStatusTools(tool, ctx);
+  registerEmailTools(tool, ctx);
+  registerActivityTools(tool, ctx);
+  registerRecurringTools(tool, ctx);
 
   return server;
 }
@@ -276,12 +325,12 @@ export function createMcpEndpoint(deps: AppDeps, repo: Repository) {
     onerror,
   });
 
-  return async (request: Request, principal: Principal, baseUrl: string): Promise<Response> => {
+  return async (request: Request, principal: Principal, baseUrl: string, activity?: ActivityRequest): Promise<Response> => {
     const authInfo: AuthInfo = {
       token: 'redacted',
       clientId: principal.type === 'agent' ? principal.agentId : `workspace:${principal.workspaceId}`,
       scopes: [...principal.scopes],
-      extra: { mcpEnv: { principal, baseUrl } satisfies McpRequestEnv },
+      extra: { mcpEnv: { principal, baseUrl, activity } satisfies McpRequestEnv },
     };
     if (!isJsonContentType(request.headers.get('content-type'))) {
       return Response.json(

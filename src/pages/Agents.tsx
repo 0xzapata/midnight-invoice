@@ -1,8 +1,8 @@
 import { useId, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format, formatDistanceToNow, parseISO } from 'date-fns';
-import { Bot, ChevronRight, Plug, Trash2 } from 'lucide-react';
+import { Bot, ChevronRight, History, Plug, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -22,13 +22,14 @@ import {
 import { PageHeader } from '@/components/PageHeader';
 import { CopyButton } from '@/components/CopyButton';
 import { EnableCloudSyncCard } from '@/components/sync/CloudSyncSettings';
+import { AgentActivityPreview } from '@/components/activity/AgentActivityPreview';
 import { SCOPE_INFO, SCOPE_SHORT } from '@/components/agents/scopes';
 import { api } from '@/lib/api';
 import { describeError } from '@/lib/api/errors';
 import { useCloudEnabled } from '@/stores/useCloudStore';
 import { cn } from '@/lib/utils';
 import { formatUserCode, normalizeUserCode } from '../../shared/user-code';
-import { API_BASE_PATH, MCP_PATH, type AgentSummary } from '../../shared/api';
+import { API_BASE_PATH, MCP_PATH, SCOPES, type AgentSummary } from '../../shared/api';
 
 const card = 'rounded-lg border border-border bg-card p-4 sm:p-5';
 
@@ -80,14 +81,24 @@ function AgentRow({ agent }: { agent: AgentSummary }) {
             >
               {revoked ? 'Revoked' : 'Active'}
             </span>
+            {agent.connection === 'oauth' && (
+              <span
+                title="Connected from an MCP client with OAuth"
+                className="border border-border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+              >
+                OAuth
+              </span>
+            )}
           </div>
           {agent.description && <p className="line-clamp-2 break-words text-sm text-muted-foreground">{agent.description}</p>}
           <ScopeChips agent={agent} />
           <p className="text-xs text-muted-foreground">
-            Connected {format(parseISO(agent.createdAt), 'MMM d, yyyy')} · Last used{' '}
+            Connected {format(parseISO(agent.createdAt), 'MMM d, yyyy')}
+            {agent.connection === 'oauth' ? ' via OAuth' : ''} · Last used{' '}
             {agent.lastUsedAt ? formatDistanceToNow(parseISO(agent.lastUsedAt), { addSuffix: true }) : 'never'}
             {revoked && ` · Revoked ${format(parseISO(agent.revokedAt!), 'MMM d, yyyy')}`}
           </p>
+          <AgentActivityPreview agentId={agent.id} agentName={agent.name} />
         </div>
       </div>
       {!revoked && (
@@ -248,6 +259,30 @@ function Snippet({ label, value, wrap = false }: { label: string; value: string;
   );
 }
 
+/** Every permission an agent can ask for, in plain language (the same text as the approval screen). */
+function PermissionGlossary() {
+  return (
+    <details className="group text-sm">
+      <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Permissions an agent can ask for</summary>
+      <dl className="mt-3 space-y-2">
+        {SCOPES.map((scope) => (
+          <div key={scope} className="grid gap-0.5 sm:grid-cols-[12rem_1fr] sm:gap-3">
+            <dt className="font-medium text-foreground">
+              {SCOPE_INFO[scope].title} <code className="font-code text-[11px] font-normal text-muted-foreground">{scope}</code>
+              {SCOPE_INFO[scope].sensitive && (
+                <span className="ml-1.5 border border-destructive/30 bg-destructive/10 px-1 py-px text-[10px] font-medium uppercase tracking-wider text-destructive">
+                  {SCOPE_INFO[scope].sensitiveLabel ?? 'Destructive'}
+                </span>
+              )}
+            </dt>
+            <dd className="text-muted-foreground">{SCOPE_INFO[scope].allows}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
 /** How to point an agent at this app. */
 export function ConnectAgentHelp({ origin = window.location.origin }: { origin?: string }) {
   const baseUrl = `${origin}${API_BASE_PATH}`;
@@ -269,20 +304,29 @@ export function ConnectAgentHelp({ origin = window.location.origin }: { origin?:
   );
 
   return (
-    <div className={cn(card, 'space-y-5')}>
-      <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
-        <li>Paste the prompt below into your AI agent (Claude, ChatGPT, a script…).</li>
-        <li>It registers and shows you a code and a link to this app.</li>
-        <li>Open the link (or type the code above), check the permissions and approve.</li>
-      </ol>
-      <Snippet label="Prompt for your agent" value={prompt} wrap />
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Snippet label="API base URL" value={baseUrl} />
-        <Snippet label="MCP endpoint (Streamable HTTP)" value={mcpUrl} />
+    <div className={cn(card, 'space-y-6')}>
+      <div className="space-y-3">
+        <h4 className="text-sm font-medium text-foreground">Simplest: paste this URL into your MCP client</h4>
+        <Snippet label="MCP server URL (Streamable HTTP, sign-in with OAuth)" value={mcpUrl} />
+        <p className="text-sm text-muted-foreground">
+          MCP clients that support signing in (OAuth) open this app in your browser. Check the permissions, approve, and the
+          client connects. There is no key to copy.
+        </p>
       </div>
-      <Snippet label="MCP client configuration (after approval, use the agent’s API key)" value={mcpConfig} />
+      <div className="space-y-3 border-t border-border pt-5">
+        <h4 className="text-sm font-medium text-foreground">Or let an agent register itself</h4>
+        <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
+          <li>Paste the prompt below into your AI agent (Claude, ChatGPT, a script…).</li>
+          <li>It registers and shows you a code and a link to this app.</li>
+          <li>Open the link (or type the code above), check the permissions and approve.</li>
+        </ol>
+        <Snippet label="Prompt for your agent" value={prompt} wrap />
+        <Snippet label="API base URL" value={baseUrl} />
+        <Snippet label="MCP client configuration with the agent’s API key (for clients without OAuth)" value={mcpConfig} />
+      </div>
+      <PermissionGlossary />
       <p className="text-xs text-muted-foreground">
-        Agents get their own API key with only the permissions you approve. Never give an agent your recovery key.
+        Agents get their own credentials with only the permissions you approve. Never give an agent your recovery key.
       </p>
     </div>
   );
@@ -299,8 +343,8 @@ export default function Agents() {
           <div>
             <h2 className="mb-2 text-2xl font-semibold text-foreground">Agents</h2>
             <p className="text-sm text-muted-foreground">
-              AI agents you approve can work with this workspace’s invoices, with only the permissions you give them. Their
-              changes are marked with their name.
+              AI agents you approve can work with this workspace’s invoices, clients, templates and recurring invoices, with only the permissions you
+              give them. Their changes are marked with their name.
             </p>
           </div>
 
@@ -308,9 +352,17 @@ export default function Agents() {
             <EnableCloudSyncCard reason="Agents work with invoices stored in the cloud. Turn on cloud sync to connect one." />
           ) : (
             <section aria-labelledby="agents-connected" className="space-y-4">
-              <h3 id="agents-connected" className="text-lg font-semibold text-foreground">
-                Connected agents
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 id="agents-connected" className="text-lg font-semibold text-foreground">
+                  Connected agents
+                </h3>
+                <Button variant="outline" size="sm" asChild className="font-mono">
+                  <Link to="/activity">
+                    <History className="h-4 w-4" aria-hidden="true" />
+                    Activity log
+                  </Link>
+                </Button>
+              </div>
               <AgentList />
               <CodeForm />
             </section>

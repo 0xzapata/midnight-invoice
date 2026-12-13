@@ -1,0 +1,86 @@
+name: Deploy
+
+# Deploys the Worker (SPA + API) to Cloudflare after the same checks as CI.
+# Opt-in: nothing runs until the repository variable CLOUDFLARE_DEPLOY is set
+# to "true" (Settings → Secrets and variables → Actions → Variables); until
+# then the job is skipped, not failed. See README "Continuous deployment".
+#
+# Needs the repository secrets CLOUDFLARE_API_TOKEN (Workers Scripts: Edit,
+# D1: Edit, Account Settings: Read) and CLOUDFLARE_ACCOUNT_ID, and the real
+# database_id in wrangler.jsonc.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time; a newer push waits instead of cancelling a deploy in progress.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: ${{ vars.CLOUDFLARE_DEPLOY == 'true' }}
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Vite, Vitest, jsdom and react-router run on Node (>= 22.22).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      # Same checks as .github/workflows/ci.yml.
+      - name: Lint
+        run: bun run lint
+
+      - name: Worker types are up to date
+        run: bunx wrangler types --strict-vars=false --check
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Test
+        run: bun run test:run
+
+      - name: Build
+        run: bun run build
+
+      - name: Refuse the placeholder database id
+        run: |
+          if grep -q '"database_id": "00000000-0000-0000-0000-000000000000"' wrangler.jsonc; then
+            echo "::error file=wrangler.jsonc::Replace the placeholder D1 database_id with the id printed by 'wrangler d1 create midnight-invoice' (see README)."
+            exit 1
+          fi
+
+      # Schema first, so the new code never runs against old tables.
+      - name: Apply D1 migrations
+        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3.15.0
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4.163.0"
+          command: d1 migrations apply DB --remote
+
+      - name: Deploy
+        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3.15.0
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4.163.0"
+          command: deploy
+        env:
+          WRANGLER_SEND_METRICS: "false"
