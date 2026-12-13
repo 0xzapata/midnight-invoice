@@ -67,7 +67,7 @@ const renderForm = (initial?: Partial<InvoiceFormData>) =>
   );
 
 async function pickTemplate(user: ReturnType<typeof userEvent.setup>, name: string) {
-  await user.click(screen.getByRole('button', { name: 'Apply a template' }));
+  await user.click(screen.getByRole('button', { name: 'From template: apply a template' }));
   await user.click(await screen.findByRole('option', { name: new RegExp(name) }));
 }
 

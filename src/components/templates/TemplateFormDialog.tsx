@@ -377,8 +377,8 @@ function TemplateForm({ template, initial, onCancel, onSave }: Omit<TemplateForm
             <Label id={`${id}-currency-label`} className={label}>
               Currency
             </Label>
-            <div className="flex items-center gap-1" aria-labelledby={`${id}-currency-label`}>
-              <CurrencySelector value={draft.currency} onChange={(v) => setDraft((d) => ({ ...d, currency: v }))} className="min-w-0 flex-1" />
+            <div className="flex items-center gap-1">
+              <CurrencySelector aria-labelledby={`${id}-currency-label`} value={draft.currency} onChange={(v) => setDraft((d) => ({ ...d, currency: v }))} className="min-w-0 flex-1" />
               {draft.currency && (
                 <Button type="button" variant="ghost" size="icon" className="h-9 w-9 shrink-0" onClick={() => setDraft((d) => ({ ...d, currency: '' }))}>
                   <X className="h-4 w-4" aria-hidden="true" />

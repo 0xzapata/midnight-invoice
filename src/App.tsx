@@ -17,6 +17,7 @@ import Activity from "./pages/Activity";
 import Recurring from "./pages/Recurring";
 import { CloudSyncRuntime } from "@/components/sync/CloudSyncRuntime";
 import { Footer } from "@/components/Footer";
+import { DocumentTitle } from "@/components/DocumentTitle";
 import { AppThemeProvider } from "@/components/AppThemeProvider";
 
 import { useEffect } from "react";
@@ -41,6 +42,7 @@ const App = () => {
       <Sonner />
       <CloudSyncRuntime />
       <BrowserRouter>
+        <DocumentTitle />
         <Routes>
           <Route path="/" element={<Index />} />
           <Route path="/create" element={<CreateInvoice />} />

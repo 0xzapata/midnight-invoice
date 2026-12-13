@@ -37,7 +37,7 @@ export function HeaderNav() {
             <Menu className="w-4 h-4" aria-hidden="true" />
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-44 p-1">
+        <PopoverContent align="end" className="w-44 p-1" aria-label="Pages">
           <nav aria-label="Pages">
             {LINKS.map(({ to, label, icon: Icon }) => (
               <Link

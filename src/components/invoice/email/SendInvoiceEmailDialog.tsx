@@ -434,7 +434,7 @@ function SendForm({ invoice, onDone }: { invoice: Invoice; onDone: () => void })
         <Button type="button" variant="outline" onClick={onDone} disabled={send.isPending}>
           Cancel
         </Button>
-        <Button type="submit" disabled={send.isPending}>
+        <Button type="submit" disabled={send.isPending} data-testid="email-send">
           {send.isPending ? <Spinner className="mr-2 h-4 w-4" /> : <Send className="mr-2 h-4 w-4" aria-hidden="true" />}
           {send.isPending ? 'Sending…' : status === 'draft' ? 'Send and mark sent' : lastSent ? 'Send again' : 'Send'}
         </Button>

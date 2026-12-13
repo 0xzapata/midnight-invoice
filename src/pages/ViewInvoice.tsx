@@ -95,14 +95,14 @@ export default function ViewInvoice() {
 
   if (!invoice) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
+      <main className="min-h-screen bg-background flex items-center justify-center">
         <div className="text-center">
-          <p className="text-muted-foreground mb-4">Invoice not found</p>
+          <h1 className="text-muted-foreground mb-4 font-[inherit] text-base font-normal">Invoice not found</h1>
           <Button variant="outline" onClick={() => navigate('/')}>
             Go Back
           </Button>
         </div>
-      </div>
+      </main>
     );
   }
 
@@ -132,8 +132,9 @@ export default function ViewInvoice() {
                   variant="outline"
                   size="sm"
                   className="hidden lg:inline-flex text-destructive hover:text-destructive"
+                  data-testid="invoice-delete"
                 >
-                  <Trash2 className="w-4 h-4 mr-2" />
+                  <Trash2 className="w-4 h-4 mr-2" aria-hidden="true" />
                   Delete
                 </Button>
               </AlertDialogTrigger>
@@ -149,6 +150,7 @@ export default function ViewInvoice() {
                   <AlertDialogCancel>Cancel</AlertDialogCancel>
                   <AlertDialogAction
                     onClick={handleDelete}
+                    data-testid="invoice-delete-confirm"
                     className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
                   >
                     Delete
@@ -161,8 +163,9 @@ export default function ViewInvoice() {
               size="sm"
               onClick={handleEdit}
               className="hidden lg:inline-flex"
+              data-testid="invoice-edit"
             >
-              <Pencil className="w-4 h-4 mr-2" />
+              <Pencil className="w-4 h-4 mr-2" aria-hidden="true" />
               Edit
             </Button>
             <Button
@@ -170,8 +173,9 @@ export default function ViewInvoice() {
               size="sm"
               onClick={handleDuplicate}
               className="hidden lg:inline-flex"
+              data-testid="invoice-duplicate"
             >
-              <Copy className="w-4 h-4 mr-2" />
+              <Copy className="w-4 h-4 mr-2" aria-hidden="true" />
               Duplicate
             </Button>
             <Button variant="outline" size="sm" onClick={saveAsTemplate.start} className="hidden lg:inline-flex">
@@ -190,7 +194,7 @@ export default function ViewInvoice() {
               onClick={handlePrint}
               className="hidden lg:inline-flex"
             >
-              <Printer className="w-4 h-4 mr-2" />
+              <Printer className="w-4 h-4 mr-2" aria-hidden="true" />
               Print
             </Button>
             {/* Send by email stays visible at every width (icon-only below lg), like Download PDF. */}
@@ -201,12 +205,13 @@ export default function ViewInvoice() {
               className="h-8 w-8 p-0 lg:h-9 lg:w-auto lg:px-3"
               aria-label="Send by email"
               title="Send by email"
+              data-testid="invoice-send-email"
             >
               <Mail className="w-4 h-4 lg:mr-2" aria-hidden="true" />
               <span className="hidden lg:inline">Send by email</span>
             </Button>
             {/* Below lg (where the labelled buttons no longer fit) the secondary actions move into a menu; Download PDF stays, icon-only. */}
-            <Button size="sm" onClick={handleDownload} className="h-8 w-8 p-0 lg:h-9 lg:w-auto lg:px-3" aria-label="Download PDF">
+            <Button size="sm" onClick={handleDownload} className="h-8 w-8 p-0 lg:h-9 lg:w-auto lg:px-3" aria-label="Download PDF" data-testid="invoice-download-pdf">
               <Download className="w-4 h-4 lg:mr-2" aria-hidden="true" />
               <span className="hidden lg:inline">Download PDF</span>
             </Button>
