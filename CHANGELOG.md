@@ -2,6 +2,40 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Agents (MCP and REST)
+- **Search**: `GET /api/v1/search` / MCP `search` over invoices, clients and
+  templates (free text plus status incl. overdue, client, date and amount
+  filters, sort), compact ranked results with ids and app links; each type
+  only with its read scope. `get_invoice` also takes a `number`;
+  `list_invoices` takes `sort`, `invoice_number`, `detail`.
+- **Paging and compact results**: every MCP list tool pages with `cursor` /
+  `nextCursor` / `truncated` (default 50, max 200) and returns summaries
+  unless `detail: "full"`. REST sync feeds are unchanged.
+- **Links and recoverable errors**: MCP records and all errors carry
+  `appUrl`; errors add `next`, `retryAfter` and `requiredScopes`. Calling a
+  tool the agent lacks a scope for answers `insufficient_scope` instead of
+  "unknown tool". 429 responses carry `RateLimit-*` headers.
+- **Who am I**: MCP `get_my_access` and `GET /api/v1/agents/me` (`access`:
+  granted and missing scopes, locked tools, email caps and usage, links).
+- **Idempotent creates**: `Idempotency-Key` on REST creates and
+  `idempotencyKey` on MCP create tools (24 h replay, 409 on a different
+  request; migration 0014, pruned hourly, removed with the workspace).
+- **New tools / routes**: `duplicate_invoice` (`POST /invoices/{id}/duplicate`),
+  `create_template_from_invoice` (`POST /invoices/{id}/save-as-template`),
+  `import_clients_from_invoices` (`POST /clients/import-from-invoices`),
+  `preview_template` (`POST /templates/{id}/preview`, `GET /templates/placeholders`),
+  `preview_recurring` with an unsaved `schedule` (`POST /recurring/preview`),
+  `list_currencies` (`GET /currencies`), `list_invoice_emails` (addresses
+  masked), `list_pending_reviews` (`GET /agents/me/reviews`, read-only) and
+  `disconnect_me` (`DELETE /agents/me`, activity `agent.disconnected`).
+- **MCP extras**: output schemas on every tool; `get_invoice_pdf` returns a
+  resource link (base64 with `embed: true`); resources `invoice://{id}`,
+  `invoice://{id}/pdf`, `client://{id}`, `template://{id}`, `recurring://{id}`;
+  prompts `month_end_invoicing`, `chase_overdue`, `bill_client_from_template`
+  with completions; a read-only endpoint `POST /api/mcp/readonly`.
+
 ## [2.0.0] - 2026-11-17
 
 A major release: the app moves from Vercel to a single Cloudflare Worker and

@@ -35,6 +35,19 @@ approves in the app. OAuth access tokens only work on /api/mcp.
    access_denied, expired_token). The key is shown once.
 4. Send `Authorization: Bearer <api_key>` on every request.
 
+## Find things first
+
+- GET /api/v1/search?q=globex&type=invoice,client,template&status=overdue&from=&to=&min_total=&max_total=&sort=relevance|-updated|due_date|-total&cursor=
+  compact ranked results with ids and appUrl (MCP: search). Prefer it to paging.
+- One invoice by number: GET /api/v1/invoices?invoice_number=INV-0042 (MCP: get_invoice {number})
+- Who am I, what may I do, my email limits: GET /api/v1/agents/me (MCP: get_my_access)
+- Errors carry code, message, next (what to do), appUrl (give it to the user), retryAfter,
+  requiredScopes. insufficient_scope = the user must re-authorise you with that scope.
+- Creates accept an Idempotency-Key header (MCP: idempotencyKey) so retries never duplicate.
+- Also: POST /invoices/:id/duplicate, POST /invoices/:id/save-as-template,
+  POST /clients/import-from-invoices, POST /templates/:id/preview, GET /templates/placeholders,
+  POST /recurring/preview, GET /currencies, GET /agents/me/reviews, DELETE /agents/me (disconnect yourself).
+
 ## What is unpaid?
 
 - GET /api/v1/invoices/summary: counts and totals per currency (draft, outstanding, overdue, paid this month/year)
@@ -73,5 +86,8 @@ approves in the app. OAuth access tokens only work on /api/mcp.
 ## Docs
 
 - [OpenAPI 3.1](/api/v1/openapi.json): full REST contract
-- [MCP endpoint](/api/mcp): remote MCP server (Streamable HTTP, stateless, POST; OAuth access token or the same Bearer key)
+- [MCP endpoint](/api/mcp): remote MCP server (Streamable HTTP, stateless, POST; OAuth access token or the same Bearer key);
+  /api/mcp/readonly serves only the read-only tools. Resources invoice://{id}, invoice://{id}/pdf,
+  client://{id}, template://{id}, recurring://{id}; prompts month_end_invoicing, chase_overdue,
+  bill_client_from_template.
 - Agent guide: AGENT_API.md in the source repository (https://github.com/0xzapata/midnight-invoice/blob/main/AGENT_API.md)

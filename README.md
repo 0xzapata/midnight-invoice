@@ -485,6 +485,32 @@ automatically; `activity:read` lets it read its *own* activity entries;
 invoice to the client address you entered yourself, with its own hourly and
 daily limits. New scopes are never added to agents approved earlier.
 
+Built for agents (details in AGENT_API.md):
+
+- **Find things first**: `GET /api/v1/search` / MCP `search` ranks invoices,
+  clients, templates and schedules by free text and filters (status incl.
+  overdue, client, dates, amounts); `get_invoice` also takes a `number`.
+- **Compact, paged lists**: MCP list tools return summaries (`detail: "full"`
+  for whole records), 50 per page by default (max 200) with `nextCursor` and
+  `truncated`. Records and errors carry an `appUrl` to open in the app.
+- **Recoverable errors**: every error has a stable `code`, and where it helps
+  `next`, `appUrl`, `retryAfter` and `requiredScopes`; calling a tool the
+  agent lacks a scope for answers `insufficient_scope` instead of "unknown
+  tool". 429s carry `RateLimit-*` headers.
+- **Who am I**: `GET /api/v1/agents/me` / MCP `get_my_access` (granted and
+  missing scopes, email limits, links); `DELETE /api/v1/agents/me` /
+  `disconnect_me` lets an agent revoke itself.
+- **Safe retries**: `Idempotency-Key` on REST creates and `idempotencyKey` on
+  MCP create tools (24 h replay; a different request with the same key → 409).
+- **Helpers**: duplicate an invoice, save an invoice as a template, import
+  clients from invoices, preview a template (and list its placeholders) or
+  an unsaved recurring schedule, list currencies, list an invoice's emails,
+  and (agents) the invoices of their own waiting for the user's review.
+- **MCP extras**: output schemas on every tool, `get_invoice_pdf` returns a
+  resource link (base64 with `embed`), resources (`invoice://{id}`,
+  `client://{id}`, …), prompts, and a read-only endpoint
+  `POST /api/mcp/readonly` that only offers read tools.
+
 ### Connecting an agent (as a user)
 
 1. In the app, open **Settings → Cloud sync & agents** and turn on cloud sync
