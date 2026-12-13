@@ -51,7 +51,8 @@ describe('CreateInvoice: saving validates like the API', () => {
     await waitFor(() => expect(screen.getByLabelText('Name / Company')).toHaveFocus());
     expect(screen.getByLabelText('Name / Company')).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByLabelText('Line item 1 description')).toHaveAttribute('aria-invalid', 'true');
-    expect(toast.error).toHaveBeenCalledWith('Fix the highlighted fields to save this invoice');
+    // The announced message names the fields to fix.
+    expect(toast.error).toHaveBeenCalledWith('Fix the highlighted fields to save this invoice: Name / Company, Line item 1 description');
     expect(useInvoiceStore.getState().invoices).toHaveLength(0);
     expect(screen.getByLabelText('Client Name / Company')).toHaveValue('Globex');
     // Still on the editor.

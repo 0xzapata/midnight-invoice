@@ -147,8 +147,8 @@ function ClientForm({ client, initial, onCancel, onSave }: Omit<ClientFormDialog
             <Label id={`${id}-currency-label`} className="text-xs text-muted-foreground">
               Currency
             </Label>
-            <div className="flex items-center gap-1" aria-labelledby={`${id}-currency-label`}>
-              <CurrencySelector value={draft.defaultCurrency} onChange={(v) => setDraft((d) => ({ ...d, defaultCurrency: v }))} className="min-w-0 flex-1" />
+            <div className="flex items-center gap-1">
+              <CurrencySelector aria-labelledby={`${id}-currency-label`} value={draft.defaultCurrency} onChange={(v) => setDraft((d) => ({ ...d, defaultCurrency: v }))} className="min-w-0 flex-1" />
               {draft.defaultCurrency && (
                 <Button type="button" variant="ghost" size="icon" className="h-9 w-9 shrink-0" onClick={() => setDraft((d) => ({ ...d, defaultCurrency: '' }))}>
                   <X className="h-4 w-4" aria-hidden="true" />

@@ -29,6 +29,8 @@ export interface InvoiceFormHandle {
    * when the invoice can be saved. Never changes the values.
    */
   validate: () => Promise<boolean>;
+  /** Accessible names of the fields currently marked invalid, in document order (e.g. "Line item 1 description"). */
+  invalidFieldNames: () => string[];
 }
 
 interface InvoiceFormProps {
@@ -36,6 +38,14 @@ interface InvoiceFormProps {
   onFormChange: (data: InvoiceFormData) => void;
   invoiceNumber: string;
   ref?: Ref<InvoiceFormHandle>;
+}
+
+/** The name a screen reader announces for a form control: aria-label, else its <label>, else its placeholder. */
+function fieldName(el: HTMLElement): string {
+  const labelled = el.getAttribute('aria-label');
+  if (labelled) return labelled.trim();
+  const label = (el as HTMLInputElement).labels?.[0]?.textContent;
+  return (label ?? el.getAttribute('placeholder') ?? '').replace(/\s+/g, ' ').trim();
 }
 
 export function InvoiceForm({ initialData, onFormChange, invoiceNumber, ref }: InvoiceFormProps) {
@@ -92,6 +102,10 @@ export function InvoiceForm({ initialData, onFormChange, invoiceNumber, ref }: I
         first.focus({ preventScroll: true });
       }
       return false;
+    },
+    invalidFieldNames: () => {
+      const fields = containerRef.current?.querySelectorAll<HTMLElement>('[aria-invalid="true"]') ?? [];
+      return [...new Set([...fields].map(fieldName).filter(Boolean))];
     },
   }), [form]);
 
@@ -195,7 +209,7 @@ export function InvoiceForm({ initialData, onFormChange, invoiceNumber, ref }: I
 
       {/* Invoice Details */}
       <div className="space-y-4">
-        <h3 className="text-sm font-medium text-foreground">Invoice Details</h3>
+        <h2 className="text-sm font-medium text-foreground">Invoice Details</h2>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <form.Field name="invoiceNumber">
             {(field) => {
@@ -268,7 +282,7 @@ export function InvoiceForm({ initialData, onFormChange, invoiceNumber, ref }: I
       {/* From */}
       <div className="space-y-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-medium text-foreground">From</h3>
+          <h2 className="text-sm font-medium text-foreground">From</h2>
           {hasDefaults && (
             <Button
               type="button"
@@ -359,7 +373,7 @@ export function InvoiceForm({ initialData, onFormChange, invoiceNumber, ref }: I
       {/* To */}
       <div className="space-y-4">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-medium text-foreground">Bill To</h3>
+          <h2 className="text-sm font-medium text-foreground">Bill To</h2>
           <ClientPicker values={formState} onPick={pickClient} />
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -440,7 +454,7 @@ export function InvoiceForm({ initialData, onFormChange, invoiceNumber, ref }: I
       {/* Line Items */}
       <div className="space-y-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-medium text-foreground">Line Items</h3>
+          <h2 className="text-sm font-medium text-foreground">Line Items</h2>
           <Button
             type="button"
             variant="outline"
@@ -525,8 +539,9 @@ export function InvoiceForm({ initialData, onFormChange, invoiceNumber, ref }: I
                         onClick={() => removeLineItem(index)}
                         disabled={field.state.value.length === 1}
                         className="h-9 w-9 text-muted-foreground hover:text-destructive"
+                        aria-label={`Remove line item ${index + 1}`}
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
                       </Button>
                     </div>
                   </div>
@@ -542,10 +557,11 @@ export function InvoiceForm({ initialData, onFormChange, invoiceNumber, ref }: I
         <form.Field name="currency">
           {(field) => (
             <Field>
-              <FieldLabel className="text-xs text-muted-foreground">
+              <FieldLabel htmlFor="currency" className="text-xs text-muted-foreground">
                 Currency
               </FieldLabel>
               <CurrencySelector
+                id="currency"
                 value={field.state.value}
                 onChange={(value) => field.handleChange(value)}
               />

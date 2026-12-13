@@ -80,6 +80,7 @@ describe('"Not synced" is actionable', () => {
     const opened: string[] = [];
     render(
       <InvoiceList invoices={[invalid]} onView={() => {}} onLoadSession={(inv) => opened.push(inv.id)} onDuplicate={() => {}} onDelete={() => {}} />,
+      { wrapper: MemoryRouter },
     );
     const badge = screen.getByRole('button', { name: /not synced/i });
     expect(badge).toHaveAttribute('title', expect.stringContaining('Line item 2: Description is required'));
