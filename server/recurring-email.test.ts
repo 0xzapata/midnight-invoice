@@ -75,7 +75,8 @@ async function setup(settings: Record<string, unknown> = {}) {
     clock.now = new Date(iso);
   };
   const schedule = async (body: Record<string, unknown> = {}, as = token) =>
-    client.post('/api/v1/recurring', { name: 'Globex monthly', templateId: template.id, frequency: 'monthly', startDate: '2026-12-01', timezone: 'UTC', autoAction: 'send_email', ...body }, as);
+    // `request_approval=false`: refused agent changes stay refusals here; approvals.test.ts covers the request path.
+    client.post('/api/v1/recurring?request_approval=false', { name: 'Globex monthly', templateId: template.id, frequency: 'monthly', startDate: '2026-12-01', timezone: 'UTC', autoAction: 'send_email', ...body }, as);
   return { deps, app, client, token, ws, globex, template, resend, clock, run, at, schedule };
 }
 
@@ -94,7 +95,7 @@ describe('send_email: who may turn it on, and when', () => {
     expect(byAgent.json.error.message).toMatch(/Only the user/);
     const mark = await s.schedule({ autoAction: 'mark_sent', name: 'Mark' }, agent.api_key);
     expect(mark.status).toBe(201);
-    expect((await s.client.patch(`/api/v1/recurring/${mark.json.recurring.id}`, { autoAction: 'send_email' }, agent.api_key)).status).toBe(403);
+    expect((await s.client.patch(`/api/v1/recurring/${mark.json.recurring.id}?request_approval=false`, { autoAction: 'send_email' }, agent.api_key)).status).toBe(403);
 
     // A client email written by an agent is not confirmed.
     const agentClient = (await s.client.post('/api/v1/clients', { name: 'Agent Co', email: 'pay@agent-typed.io' }, agent.api_key)).json.client;
@@ -109,10 +110,10 @@ describe('send_email: who may turn it on, and when', () => {
     expect(mine.status).toBe(201);
     const id = mine.json.recurring.id;
     // Agents can then not change, resume or run it, but can pause it.
-    expect((await s.client.patch(`/api/v1/recurring/${id}`, { name: 'Changed' }, agent.api_key)).status).toBe(403);
-    expect((await s.client.post(`/api/v1/recurring/${id}/run-now`, undefined, agent.api_key)).status).toBe(403);
+    expect((await s.client.patch(`/api/v1/recurring/${id}?request_approval=false`, { name: 'Changed' }, agent.api_key)).status).toBe(403);
+    expect((await s.client.post(`/api/v1/recurring/${id}/run-now?request_approval=false`, undefined, agent.api_key)).status).toBe(403);
     expect((await s.client.post(`/api/v1/recurring/${id}/pause`, undefined, agent.api_key)).status).toBe(200);
-    expect((await s.client.post(`/api/v1/recurring/${id}/resume`, undefined, agent.api_key)).status).toBe(403);
+    expect((await s.client.post(`/api/v1/recurring/${id}/resume?request_approval=false`, undefined, agent.api_key)).status).toBe(403);
     expect((await s.client.post(`/api/v1/recurring/${id}/resume`, undefined, s.token)).status).toBe(200);
   });
 

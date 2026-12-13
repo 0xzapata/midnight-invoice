@@ -87,7 +87,7 @@ export async function search(ctx: ServiceContext, q: SearchQuery): Promise<Searc
   const take = Math.min(start + limit + 1, MAX_DEPTH + 1);
   const repo = createSearchRepository(ctx.deps.db);
   const ws = p.workspaceId;
-  const base = ctx.baseUrl;
+  const base = ctx.appUrl;
   const hits: SearchResult[] = [];
 
   if (types.includes('invoice')) {

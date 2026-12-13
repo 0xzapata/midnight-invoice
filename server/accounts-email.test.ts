@@ -58,7 +58,8 @@ async function setup() {
     if (res.status !== 201) throw new Error(`create failed: ${res.status} ${res.text}`);
     return res.json.invoice as { id: string };
   };
-  const send = (id: string, token: string, body: unknown = {}) => client.post(`/api/v1/invoices/${id}/send`, body, token);
+  // `request_approval=false`: these tests check the refusals themselves; without it a refused agent send becomes a pending approval (approvals.test.ts).
+  const send = (id: string, token: string, body: unknown = {}) => client.post(`/api/v1/invoices/${id}/send?request_approval=false`, body, token);
   return { ...built, resend, client, dev, agentKey: api_key, invoice, send };
 }
 

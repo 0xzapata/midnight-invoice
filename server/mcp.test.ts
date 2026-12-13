@@ -47,7 +47,9 @@ describe.each<Mode>(['legacy', 'modern'])('MCP over Streamable HTTP (%s protocol
     const full = await mcpClient(app, ws.token, mode);
     expect(full.getServerVersion()).toMatchObject({ name: 'midnight-invoice' });
     const allTools = (await full.listTools()).tools;
+    // The approval tools (cancel_approval, get_approval, list_my_approvals, request_approval) are listed for every credential.
     expect(allTools.map((t) => t.name).sort()).toEqual([
+      'cancel_approval',
       'create_client',
       'create_invoice',
       'create_invoice_from_template',
@@ -59,6 +61,7 @@ describe.each<Mode>(['legacy', 'modern'])('MCP over Streamable HTTP (%s protocol
       'delete_recurring',
       'delete_template',
       'duplicate_invoice',
+      'get_approval',
       'get_client',
       'get_invoice',
       'get_invoice_pdf',
@@ -74,11 +77,14 @@ describe.each<Mode>(['legacy', 'modern'])('MCP over Streamable HTTP (%s protocol
       'list_currencies',
       'list_invoice_emails',
       'list_invoices',
+      'list_my_approvals',
       'list_recurring',
       'list_templates',
       'pause_recurring',
+      'preview_invoice_email',
       'preview_recurring',
       'preview_template',
+      'request_approval',
       'resume_recurring',
       'run_recurring_now',
       'search',
@@ -87,6 +93,7 @@ describe.each<Mode>(['legacy', 'modern'])('MCP over Streamable HTTP (%s protocol
       'update_client',
       'update_invoice',
       'update_recurring',
+      'update_settings',
       'update_template',
     ]);
     const create = allTools.find((t) => t.name === 'create_invoice')!;
@@ -102,7 +109,9 @@ describe.each<Mode>(['legacy', 'modern'])('MCP over Streamable HTTP (%s protocol
     const { api_key } = await connectAgent(client, ws.token, ['invoices:read']);
     const readOnly = await mcpClient(app, api_key, mode);
     expect((await readOnly.listTools()).tools.map((t) => t.name).sort()).toEqual([
+      'cancel_approval',
       'disconnect_me',
+      'get_approval',
       'get_invoice',
       'get_invoice_pdf',
       'get_invoice_summary',
@@ -111,7 +120,10 @@ describe.each<Mode>(['legacy', 'modern'])('MCP over Streamable HTTP (%s protocol
       'list_currencies',
       'list_invoice_emails',
       'list_invoices',
+      'list_my_approvals',
       'list_pending_reviews',
+      'preview_invoice_email',
+      'request_approval',
       'search',
     ]);
     // A hidden tool is not "unknown": the call names the missing scope and says the user must re-authorise.

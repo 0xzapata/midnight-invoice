@@ -64,7 +64,7 @@ export function registerTemplateTools(tool: ToolRegistrar, ctx: ServiceContext):
     async ({ query, limit, cursor, detail }) => {
       const res = await templates.listTemplates(ctx, { q: query, limit: limit ?? AGENT_PAGE.default, ...keysetFrom(cursor, 'templates') });
       return json({
-        templates: detail === 'full' ? res.templates : res.templates.map((t) => templateBrief(t, ctx.baseUrl)),
+        templates: detail === 'full' ? res.templates : res.templates.map((t) => templateBrief(t, ctx.appUrl)),
         nextCursor: keysetNext('templates', res.next),
         truncated: res.hasMore,
         hasMore: res.hasMore,

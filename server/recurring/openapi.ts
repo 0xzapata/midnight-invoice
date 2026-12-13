@@ -15,7 +15,8 @@ const scoped = (scope: string, also?: string[]) => ({ security: [{ bearerAuth: [
 const E = {
   400: err('Invalid request (validation_failed, invalid_json, bad_request)'),
   401: err('Missing or invalid bearer token (WWW-Authenticate: Bearer)'),
-  403: err('Authenticated but not allowed (insufficient_scope, or forbidden: an agent and automatic emailing)'),
+  403: err('Authenticated but not allowed (insufficient_scope, or forbidden: an agent and automatic emailing with request_approval=false)'),
+  202: { description: 'Agents: automatic emailing is the user’s decision; nothing changed, an approval request was created (kind recurring.auto_email)', content: jsonContent(ref('PendingApproval')) },
   404: err('Not found'),
   409: err('Conflict (limit_reached, or the schedule is paused/ended, or another period than the next one)'),
   410: err('Gone (deleted schedule)'),
@@ -150,7 +151,7 @@ export const recurringOpenApiPaths: Record<string, Json> = {
         'Agents also need invoices:write and templates:read (plus clients:read with clientId), and can never choose autoAction send_email.',
       ...scoped('recurring:write', ACTIVATE),
       requestBody: body('RecurringInput'),
-      responses: { 201: result('Created'), 400: E[400], 401: E[401], 403: E[403], 409: E[409], 413: E[413], 415: E[415], 503: E[503] },
+      responses: { 201: result('Created'), 400: E[400], 202: E[202], 401: E[401], 403: E[403], 409: E[409], 413: E[413], 415: E[415], 503: E[503] },
     },
   },
   '/recurring/{id}': {
@@ -161,14 +162,14 @@ export const recurringOpenApiPaths: Record<string, Json> = {
       ...scoped('recurring:write', ACTIVATE),
       parameters: [idParam, ifMatch],
       requestBody: body('RecurringInput'),
-      responses: { 200: result('Replaced'), 400: E[400], 401: E[401], 403: E[403], 404: E[404], 410: E[410], 412: E[412], 413: E[413], 415: E[415] },
+      responses: { 200: result('Replaced'), 400: E[400], 202: E[202], 401: E[401], 403: E[403], 404: E[404], 410: E[410], 412: E[412], 413: E[413], 415: E[415] },
     },
     patch: {
       summary: 'Update some fields of a recurring schedule',
       ...scoped('recurring:write', ACTIVATE),
       parameters: [idParam, ifMatch],
       requestBody: body('RecurringPatch'),
-      responses: { 200: result('Updated'), 400: E[400], 401: E[401], 403: E[403], 404: E[404], 410: E[410], 412: E[412], 413: E[413], 415: E[415] },
+      responses: { 200: result('Updated'), 400: E[400], 202: E[202], 401: E[401], 403: E[403], 404: E[404], 410: E[410], 412: E[412], 413: E[413], 415: E[415] },
     },
     delete: {
       summary: 'Delete a recurring schedule (idempotent). Invoices it generated are kept.',
@@ -191,7 +192,7 @@ export const recurringOpenApiPaths: Record<string, Json> = {
       description: 'Catch-up policy: periods missed while paused are skipped (and recorded), except the most recent one, which becomes the next run date.',
       ...scoped('recurring:write', ACTIVATE),
       parameters: [idParam, ifMatch],
-      responses: { 200: result('Resumed'), 400: E[400], 401: E[401], 403: E[403], 404: E[404], 409: E[409], 410: E[410], 412: E[412] },
+      responses: { 200: result('Resumed'), 400: E[400], 202: E[202], 401: E[401], 403: E[403], 404: E[404], 409: E[409], 410: E[410], 412: E[412] },
     },
   },
   '/recurring/{id}/approve-email': {
@@ -201,7 +202,7 @@ export const recurringOpenApiPaths: Record<string, Json> = {
         'A send_email schedule emails what the user approved when they created or last saved it. If the template, the client’s email or the generated invoice was changed by an agent since, ' +
         'the email is held (lastError.code email_needs_review) and the invoice stays a draft. This approves the content as it is now and sends a held email right away.',
       security: [{ bearerAuth: [] }],
-      'x-required-credential': 'workspace token (agents get 403)',
+      'x-required-credential': 'workspace token (an agent with recurring:write + invoices:send gets 202 pending_approval: it may only ask)',
       parameters: [idParam],
       responses: {
         200: {
@@ -209,7 +210,7 @@ export const recurringOpenApiPaths: Record<string, Json> = {
           content: jsonContent({ type: 'object', required: ['recurring', 'emailed'], properties: { recurring: ref('RecurringSchedule'), emailed: { type: 'boolean' } } }),
         },
         400: E[400],
-        401: E[401],
+        202: E[202], 401: E[401],
         403: E[403],
         404: E[404],
         409: err('The schedule does not email invoices automatically'),
@@ -230,7 +231,7 @@ export const recurringOpenApiPaths: Record<string, Json> = {
         200: { description: 'Already generated for this period (nothing created)', content: jsonContent(ref('RunRecurringNowResult')) },
         201: { description: 'Generated', headers: { Location: { schema: { type: 'string' } } }, content: jsonContent(ref('RunRecurringNowResult')) },
         400: E[400],
-        401: E[401],
+        202: E[202], 401: E[401],
         403: E[403],
         404: E[404],
         409: E[409],

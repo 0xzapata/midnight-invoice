@@ -23,6 +23,7 @@ import {
   WebStandardStreamableHTTPServerTransport,
   type AuthInfo,
   type CallToolResult,
+  type ScopeChallengeHandler,
 } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { ApiInvoice, Scope, SearchSort } from '../shared/api';
@@ -42,7 +43,7 @@ import { parseIdempotencyKey, withIdempotency } from './services/idempotency';
 import * as invoices from './services/invoices';
 import { getInvoiceByNumber, listInvoicesSorted, search, SEARCH_SORTS } from './services/search';
 import { registerAccessTools, registerResourcesAndPrompts } from './mcpExtras';
-import { ANY_OUTPUT, OUTPUT_SCHEMAS } from './mcpOutputs';
+import { ANY_OUTPUT, approvable, OUTPUT_SCHEMAS } from './mcpOutputs';
 import { detailArg, IDEMPOTENCY_KEY_DOC, json, keysetFrom, keysetNext, pageArgs, type ToolRegistrar } from './mcpTool';
 import { registerClientTools } from './mcpClients';
 import { registerTemplateTools } from './mcpTemplates';
@@ -50,6 +51,9 @@ import { registerStatusTools, statusListFilters } from './mcpStatusTools';
 import { registerEmailTools } from './mcpEmailTools';
 import { registerActivityTools } from './mcpActivity';
 import { registerRecurringTools } from './recurring/mcp';
+import { approvalRetry, pendingToolResult, registerApprovalTools, requestApprovalArg, type ToolCallContext } from './approvals/mcp';
+import { patchSettings } from './services/settings';
+import { isApprovalPending } from './approvals/pending';
 import { MCP_TOOL_NAMES } from './mcpToolNames';
 import type { ActivityRequest } from './services/activity';
 import { downloadInvoicePdf } from './services/invoicePdf';
@@ -152,7 +156,8 @@ const INSTRUCTIONS = [
   'Amounts are numbers in the invoice currency; totals are computed by the server. To invoice a saved client, find it and pass its id as clientId instead of typing its details.',
   'Create drafts first and let the user review them (give them the appUrl); change the status or send only when the user asks.',
   'When the user mentions a template or a recurring invoice, use preview_template / create_invoice_from_template; for automatic billing every period, preview_recurring with the schedule first, confirm cadence, start date and time zone with the user, then create_recurring.',
-  'Before emailing, show the user the invoice number, recipient and total and wait for a yes. If a result says pending_approval, give the user its approvalUrl and wait; never retry around it.',
+  'Before emailing, show the user the invoice number, recipient and total and wait for a yes (preview_invoice_email shows the email and anything that would hold it).',
+  'Some actions are the user’s decision (emailing an address or sender details an agent wrote, changing sender settings, automatic recurring email, more permissions): such a call does nothing and returns status "pending_approval" with an approvalUrl. Tell the user, and check the outcome later with get_approval instead of repeating the call.',
   'Errors carry a stable code, a "next" hint and sometimes an appUrl for the user. On insufficient_scope, tell the user which scope is needed: they must re-authorise this agent (get_my_access shows what you have).',
   'Pass idempotencyKey on creates so a retry never makes a duplicate. Only tools allowed by your scopes are listed.',
 ].join(' ');
@@ -163,7 +168,7 @@ export const MCP_TOOL_SCOPES = new Map<string, { scopes: Scope[]; readOnly: bool
 function buildServer(deps: AppDeps, repo: Repository, env: McpRequestEnv): McpServer {
   const { principal, baseUrl } = env;
   // One server per request; `activity.tool` is set per tool call for the activity log.
-  const ctx: invoices.ServiceContext = { repo, deps, principal, baseUrl, activity: env.activity ? { ...env.activity, source: 'mcp' } : undefined };
+  const ctx: invoices.ServiceContext = { repo, deps, principal, appUrl: baseUrl, activity: env.activity ? { ...env.activity, source: 'mcp' } : undefined };
   const server = new McpServer(MCP_SERVER_INFO, { instructions: INSTRUCTIONS });
   /** Tools this credential may not call here, with why (answered with a structured error instead of "unknown tool"). */
   const locked = new Map<string, { requiredScopes: Scope[]; readOnly: boolean }>();
@@ -185,15 +190,23 @@ function buildServer(deps: AppDeps, repo: Repository, env: McpRequestEnv): McpSe
         title: config.title,
         description: `${config.description}${needs}`,
         inputSchema: config.inputSchema,
-        outputSchema: OUTPUT_SCHEMAS[name] ?? ANY_OUTPUT,
+        outputSchema: 'request_approval' in config.inputSchema.shape ? approvable(OUTPUT_SCHEMAS[name] ?? ANY_OUTPUT) : (OUTPUT_SCHEMAS[name] ?? ANY_OUTPUT),
         annotations: { title: config.title, openWorldHint: false, ...config.annotations },
+        ...(config.scopeChallenge ? { scopeChallenge: config.scopeChallenge } : {}),
       },
-      (async (args: Record<string, unknown>) => {
+      (async (args: Record<string, unknown>, call?: ToolCallContext) => {
         try {
           for (const s of scopes) requireScope(principal, s);
           if (ctx.activity) ctx.activity.tool = name;
+          // `request_approval: false` (tools that may need the user): answer with the error instead of an approval request.
+          ctx.requestApproval = args.request_approval !== false;
+          // The retry of a URL-elicitation round trip: report the request's state, never re-run the action (server/approvals/mcp.ts).
+          const retried = await approvalRetry(ctx, call);
+          if (retried) return retried;
           return withLinks(await run(args as never), baseUrl);
         } catch (error) {
+          // An agent's call that needs the user: a normal result (status "pending_approval"), not an error.
+          if (isApprovalPending(error)) return pendingToolResult(error.response, call);
           return toolError(error, deps, baseUrl);
         }
       }) as never,
@@ -422,6 +435,30 @@ function buildServer(deps: AppDeps, repo: Repository, env: McpRequestEnv): McpSe
   );
 
   tool(
+    'update_settings',
+    'settings:write',
+    {
+      title: 'Update default settings',
+      description:
+        'Change some default settings; omitted fields are kept. currency, taxRate and notes change directly. ' +
+        'Changes to fromName, fromEmail, fromAddress or paymentDetails (who invoices come from and where clients pay) are only proposed: nothing changes and you get status "pending_approval" with an approvalUrl for the user. ' +
+        'Existing invoices never change.',
+      inputSchema: z.object({
+        fromName: z.string().max(LIMITS.shortText).optional().describe('Sender name/company (needs the user’s approval).'),
+        fromEmail: z.string().max(LIMITS.email).optional().describe('Sender email (needs the user’s approval).'),
+        fromAddress: z.string().max(LIMITS.address).optional().describe('Sender address (needs the user’s approval).'),
+        paymentDetails: z.string().max(LIMITS.longText).optional().describe('Payment instructions (needs the user’s approval).'),
+        notes: z.string().max(LIMITS.longText).optional().describe('Default notes for new invoices.'),
+        taxRate: z.number().min(0).max(100).optional().describe('Default tax rate in percent (0-100).'),
+        currency: z.string().max(8).optional().describe('Default ISO 4217 currency code, e.g. EUR.'),
+        request_approval: requestApprovalArg,
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    async ({ request_approval: _ask, ...changes }) => json(await patchSettings(ctx, changes)),
+  );
+
+  tool(
     'get_invoice_pdf',
     'invoices:read',
     {
@@ -474,6 +511,7 @@ function buildServer(deps: AppDeps, repo: Repository, env: McpRequestEnv): McpSe
   registerEmailTools(tool, ctx);
   registerActivityTools(tool, ctx);
   registerRecurringTools(tool, ctx);
+  registerApprovalTools(tool, ctx);
   registerAccessTools(tool, ctx, () => [...locked].map(([name, l]) => ({ name, requiredScopes: l.requiredScopes })), !!env.readOnly);
   registerResourcesAndPrompts(server, ctx, !!env.readOnly);
   interceptLocked(server, locked, (name, l) => {

@@ -267,6 +267,61 @@ describe('MCP: scopes, access and idempotency', () => {
   });
 });
 
+describe('MCP: approvals meet the agent surface', () => {
+  it('a pending_approval result passes the tool output schema; approvalUrl comes from the app-link helper', async () => {
+    const { app, client } = setup();
+    const ws = await createWorkspace(client);
+    const agent = await connectAgent(client, ws.token, ['settings:read', 'settings:write']);
+    const m = await mcp(app, agent.api_key);
+    const tool = (await m.listTools()).tools.find((t) => t.name === 'update_settings')!;
+    expect(tool.outputSchema?.properties).toHaveProperty('approvalUrl');
+    // The client validates structuredContent against outputSchema: this would throw on a mismatch.
+    const pending = sc(await m.callTool({ name: 'update_settings', arguments: { fromName: 'Someone else' } }));
+    expect(pending.status).toBe('pending_approval');
+    expect(pending.approvalUrl).toBe(`${BASE}/approvals?id=${encodeURIComponent(pending.approvalId)}`);
+    const direct = sc(await m.callTool({ name: 'update_settings', arguments: { taxRate: 7 } }));
+    expect(direct.settings.taxRate).toBe(7);
+    // request_approval: false → the refusal, with its own next step promoted to error.next.
+    const refused = await m.callTool({ name: 'update_settings', arguments: { fromName: 'Someone else', request_approval: false } });
+    expect(refused.isError).toBe(true);
+    expect(sc(refused).error.next).toMatch(/without request_approval=false/);
+    // get_my_access says which actions are the user's decision.
+    const access = sc(await m.callTool({ name: 'get_my_access', arguments: {} }));
+    expect(access.scopes.map((x: { scope: Scope }) => x.scope)).toContain('settings:write');
+    expect(access.userDecisions).toMatch(/pending_approval/);
+    expect(access.links.approvals).toBe(`${BASE}/approvals`);
+    await m.close();
+
+    // REST: the same refusal carries next in the error body; the 202 shape is unchanged.
+    const rest = await client.patch('/api/v1/settings?request_approval=false', { fromName: 'X' }, agent.api_key);
+    expect(rest.status).toBe(403);
+    expect(rest.json.error.next).toMatch(/without request_approval=false/);
+    const asked = await client.patch('/api/v1/settings', { fromName: 'X' }, agent.api_key);
+    expect(asked.status).toBe(202);
+    expect(asked.json).toMatchObject({ status: 'pending_approval', approvalUrl: expect.stringMatching(/\/approvals\?id=/) });
+    expect(asked.json).not.toHaveProperty('error');
+  });
+
+  it('list_my_approvals pages with a cursor like the other list tools', async () => {
+    const { app, client } = setup();
+    const ws = await createWorkspace(client);
+    const agent = await connectAgent(client, ws.token, ['settings:write']);
+    const m = await mcp(app, agent.api_key);
+    for (const name of ['A', 'B', 'C']) expect(sc(await m.callTool({ name: 'update_settings', arguments: { fromName: name } })).status).toBe('pending_approval');
+    const first = sc(await m.callTool({ name: 'list_my_approvals', arguments: { limit: 2 } }));
+    expect(first.approvals).toHaveLength(2);
+    expect(first).toMatchObject({ truncated: true, pendingCount: 3 });
+    const second = sc(await m.callTool({ name: 'list_my_approvals', arguments: { limit: 2, cursor: first.nextCursor } }));
+    expect(second.approvals).toHaveLength(1);
+    expect(second).toMatchObject({ truncated: false, nextCursor: null });
+    const ids = [...first.approvals, ...second.approvals].map((a: { id: string }) => a.id);
+    expect(new Set(ids).size).toBe(3);
+    const other = await m.callTool({ name: 'list_my_approvals', arguments: { status: ['denied'], cursor: first.nextCursor } });
+    expect(sc(other).error.code).toBe('bad_request');
+    await m.close();
+  });
+});
+
 describe('MCP read-only endpoint', () => {
   it('offers only read tools; a write tool answers forbidden; same auth', async () => {
     const { app, client } = setup();

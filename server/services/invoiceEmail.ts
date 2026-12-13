@@ -20,7 +20,7 @@
  *   transition, sentAt = today UTC); sent/paid invoices are resent unchanged.
  */
 import { z } from 'zod';
-import type { ApiInvoice, InvoiceEmail, ListInvoiceEmailsResponse, SendInvoiceEmailResponse } from '../../shared/api';
+import type { ApiInvoice, EmailBlocker, EmailPreviewResponse, InvoiceEmail, ListInvoiceEmailsResponse, SendInvoiceEmailResponse } from '../../shared/api';
 import { statusOf } from '../../shared/invoice-status';
 import {
   EMAIL_LIMITS,
@@ -36,7 +36,7 @@ import {
 import type { Actor } from '../../shared/types/invoice';
 import type { ActivityActor } from '../../shared/activity';
 import { INVOICE_THEMES } from '@/components/invoice/invoiceTheme';
-import { actorOf, requireScope, type Principal } from '../auth';
+import { actorOf, hasScope, requireScope, type Principal } from '../auth';
 import { sha256Hex } from '../crypto';
 import { createEmailRepository, SENDER_FIELDS, type CounterReservation, type EmailMessageRow, type SenderField } from '../db/emailRepository';
 import { emailPublicConfig, loadEmailConfig, type EmailLimits } from '../email/config';
@@ -48,6 +48,7 @@ import { zodDetails } from '../schemas';
 import { recordActivity, type ActivityInput } from './activity';
 import { changeInvoiceStatus } from './invoiceStatus';
 import { parseInvoiceId, today, toApiInvoice, type ServiceContext } from './invoices';
+import { approvalForSendKey, requestSendApproval } from '../approvals/invoiceSend';
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -135,7 +136,7 @@ function noteBlocked(ctx: ServiceContext, invoice: ApiInvoice, to: string, code:
   });
 }
 
-type SenderSettings = { fromName: string; fromEmail: string; paymentDetails: string } | null;
+export type SenderSettings = { fromName: string; fromEmail: string; paymentDetails: string } | null;
 
 /**
  * Sender fields of the invoice that are neither the workspace settings nor a
@@ -157,37 +158,25 @@ export async function unreviewedSenderFields(
 }
 
 /**
- * Fraud guard for agent and unattended sends: each of the invoice's sender
- * details (name, email, payment details) must equal the workspace defaults
- * (settings, which agents cannot change) or be a value the user entered
- * themselves (an invoice or template they created or whose field they
- * changed) or approved with the review action. Otherwise the user must
- * review the invoice in the app first. The workspace token is never blocked.
+ * Fraud guard for unattended sends (a recurring schedule's email): each of the
+ * invoice's sender details (name, email, payment details) must equal the
+ * workspace defaults or be a value the user entered themselves (an invoice or
+ * template they created or whose field they changed) or approved with the
+ * review action. Agents get the same rule through `assessRestrictedSend`
+ * (with the option of asking the user). The workspace token is never blocked.
  */
-async function requireSenderReview(
+async function requireUnattendedSenderReview(
   ctx: ServiceContext,
   invoice: ApiInvoice,
   settings: SenderSettings,
   emails: ReturnType<typeof createEmailRepository>,
-  unattended?: UnattendedSend,
 ): Promise<void> {
-  if (ctx.principal.type !== 'agent' && !unattended) return;
   const differing = await unreviewedSenderFields(emails, ctx.principal.workspaceId, invoice, settings);
   if (differing.length === 0) return;
-  if (unattended) {
-    throw new ApiError(
-      403,
-      'invoice_needs_review',
-      `The invoice’s ${differing.join(', ')} ${differing.length === 1 ? 'differs' : 'differ'} from your default settings and ${differing.length === 1 ? 'was' : 'were'} not entered or approved by you (the template was changed by an agent). Review the invoice in the app (“Looks right — approve”), or send it yourself.`,
-      { fields: differing },
-    ).withHint({ appPath: APP_PATHS.invoice(invoice.id) });
-  }
-  const flag = await emails.senderReviewFlag(ctx.principal.workspaceId, invoice.id);
-  noteBlocked(ctx, invoice, invoice.toEmail, 'invoice_needs_review');
   throw new ApiError(
     403,
     'invoice_needs_review',
-    `${flag ? `An agent${flag.agent_name ? ` (${flag.agent_name})` : ''} set` : 'The user did not enter or approve'} this invoice’s sender details (${differing.join(', ')})${flag ? ' and the user has not reviewed them' : ''}. Ask the user to open the invoice in the app and approve it (“Needs your review”), or to send it themselves.`,
+    `The invoice’s ${differing.join(', ')} ${differing.length === 1 ? 'differs' : 'differ'} from your default settings and ${differing.length === 1 ? 'was' : 'were'} not entered or approved by you (the template was changed by an agent). Review the invoice in the app (“Looks right — approve”), or send it yourself.`,
     { fields: differing },
   ).withHint({ appPath: APP_PATHS.invoice(invoice.id) });
 }
@@ -264,6 +253,23 @@ interface Recipients {
   cc: string[];
 }
 
+/**
+ * A rule that stops an agent's send but that the user may lift by approving
+ * it (server/approvals kind `invoice.send`). `error` is the exact 403 the send
+ * answers when no approval is requested; `noteTo` the address for the
+ * `invoice.email_blocked` entry.
+ */
+export interface SendBlocker {
+  code: 'agent_recipient_override' | 'agent_cc_not_allowed' | 'address_not_confirmed_by_user' | 'invoice_needs_review';
+  error: ApiError;
+  noteTo: string;
+  fields?: SenderField[];
+}
+
+const NEXT_HINT =
+  'To ask the user instead, call again without request_approval=false (or use request_approval with kind "invoice.send"): the user then approves or denies it in the app.';
+
+/** Recipient checks. Validation errors always throw; agent-only restrictions throw too unless `collect` gathers them. */
 async function resolveRecipients(
   ctx: ServiceContext,
   invoice: ApiInvoice,
@@ -271,6 +277,7 @@ async function resolveRecipients(
   workspaceFromEmail: string,
   emails: ReturnType<typeof createEmailRepository>,
   restricted = ctx.principal.type === 'agent',
+  collect?: SendBlocker[],
 ): Promise<Recipients> {
   const { principal } = ctx;
   const invoiceTo = invoice.toEmail.trim();
@@ -299,24 +306,73 @@ async function resolveRecipients(
   if (cc.length > EMAIL_LIMITS.cc) throw errors.validation([{ path: 'cc', message: `At most ${EMAIL_LIMITS.cc} cc recipients` }]);
 
   if (restricted) {
+    const block = (b: SendBlocker) => {
+      if (!collect) {
+        noteBlocked(ctx, invoice, b.noteTo, b.code);
+        throw b.error;
+      }
+      collect.push(b);
+    };
     if (normalizeEmail(to) !== normalizeEmail(invoiceTo)) {
-      noteBlocked(ctx, invoice, to, 'agent_recipient_override');
-      throw recipientNotAllowed('Agents can only email an invoice to the client email on the invoice (toEmail).', { reason: 'agent_recipient_override' });
+      block({
+        code: 'agent_recipient_override',
+        noteTo: to,
+        error: recipientNotAllowed('Agents can only email an invoice to the client email on the invoice (toEmail).', { reason: 'agent_recipient_override', next: NEXT_HINT }),
+      });
     }
     const own = normalizeEmail(workspaceFromEmail);
     if (cc.some((address) => normalizeEmail(address) !== own)) {
-      noteBlocked(ctx, invoice, cc.find((address) => normalizeEmail(address) !== own) ?? to, 'agent_cc_not_allowed');
-      throw recipientNotAllowed('Agents can only copy (cc) the workspace’s own email from the default settings.', { reason: 'agent_cc_not_allowed' });
+      block({
+        code: 'agent_cc_not_allowed',
+        noteTo: cc.find((address) => normalizeEmail(address) !== own) ?? to,
+        error: recipientNotAllowed('Agents can only copy (cc) the workspace’s own email from the default settings.', { reason: 'agent_cc_not_allowed', next: NEXT_HINT }),
+      });
     }
     if (!(await emails.isUserEnteredAddress(principal.workspaceId, normalizeEmail(to)))) {
-      noteBlocked(ctx, invoice, to, 'address_not_confirmed_by_user');
-      throw recipientNotAllowed(
-        'This client email was not entered by the user. Ask the user to confirm it in the app (save the client or edit the invoice), or to send this invoice themselves.',
-        { reason: 'address_not_confirmed_by_user' },
-      ).withHint({ appPath: APP_PATHS.invoice(invoice.id) });
+      block({
+        code: 'address_not_confirmed_by_user',
+        noteTo: to,
+        error: recipientNotAllowed(
+          'This client email was not entered by the user. Ask the user to confirm it in the app (save the client or edit the invoice), or to send this invoice themselves.',
+          { reason: 'address_not_confirmed_by_user', next: NEXT_HINT },
+        ).withHint({ appPath: APP_PATHS.invoice(invoice.id) }),
+      });
     }
   }
   return { to, cc };
+}
+
+/**
+ * Everything that would stop an agent's (restricted) send of `invoice`
+ * with `req`, in the order the send checks them, without sending, noting or
+ * reserving anything. Used by the send itself, the email preview and the
+ * approval screen. Validation errors (no or undeliverable address) throw.
+ */
+export async function assessRestrictedSend(
+  ctx: ServiceContext,
+  invoice: ApiInvoice,
+  req: SendEmailRequest,
+  settings: SenderSettings,
+  emails: ReturnType<typeof createEmailRepository>,
+): Promise<Recipients & { blockers: SendBlocker[] }> {
+  const blockers: SendBlocker[] = [];
+  const recipients = await resolveRecipients(ctx, invoice, req, settings?.fromEmail ?? '', emails, true, blockers);
+  const differing = await unreviewedSenderFields(emails, ctx.principal.workspaceId, invoice, settings);
+  if (differing.length) {
+    const flag = await emails.senderReviewFlag(ctx.principal.workspaceId, invoice.id);
+    blockers.push({
+      code: 'invoice_needs_review',
+      noteTo: invoice.toEmail,
+      fields: differing,
+      error: new ApiError(
+        403,
+        'invoice_needs_review',
+        `${flag ? `An agent${flag.agent_name ? ` (${flag.agent_name})` : ''} set` : 'The user did not enter or approve'} this invoice’s sender details (${differing.join(', ')})${flag ? ' and the user has not reviewed them' : ''}. Ask the user to open the invoice in the app and approve it (“Needs your review”), or to send it themselves.`,
+        { fields: differing, next: NEXT_HINT },
+      ),
+    });
+  }
+  return { ...recipients, blockers };
 }
 
 async function loadSendableInvoice(ctx: ServiceContext, id: string): Promise<ApiInvoice> {
@@ -343,6 +399,14 @@ async function markDraftSent(ctx: ServiceContext, invoice: ApiInvoice, activity:
   }
 }
 
+export interface SendOptions {
+  idempotencyKey?: string | null;
+  unattended?: UnattendedSend;
+  clientIp?: string | null;
+  /** The key is the server's own (`internal:approval/<id>`, an approved request); never set from client input. */
+  serverKey?: boolean;
+}
+
 /** Error codes reported to telemetry as-is; anything else is `client_error` (fixed labels only). */
 const TELEMETRY_CODES = new Set(['email_send_failed', 'email_not_configured', 'rate_limited', 'recipient_not_allowed', 'invoice_needs_review', 'account_required_for_email']);
 
@@ -350,7 +414,7 @@ export async function sendInvoiceEmail(
   ctx: ServiceContext,
   rawId: string,
   body: unknown,
-  opts: { idempotencyKey?: string | null; unattended?: UnattendedSend; clientIp?: string | null } = {},
+  opts: SendOptions = {},
 ): Promise<SendInvoiceEmailResponse> {
   try {
     return await send(ctx, rawId, body, opts);
@@ -367,7 +431,7 @@ async function send(
   ctx: ServiceContext,
   rawId: string,
   body: unknown,
-  opts: { idempotencyKey?: string | null; unattended?: UnattendedSend; clientIp?: string | null },
+  opts: SendOptions,
 ): Promise<SendInvoiceEmailResponse> {
   const { principal, deps } = ctx;
   const unattended = opts.unattended;
@@ -381,7 +445,7 @@ async function send(
     throw errors.badRequest('Idempotency-Key must be 1-255 printable ASCII characters');
   }
   // Keys the server uses itself (recurring sends) live in a namespace clients cannot claim (security fix L1).
-  if (key !== null && !unattended && isReservedIdempotencyKey(key)) {
+  if (key !== null && !unattended && !opts.serverKey && isReservedIdempotencyKey(key)) {
     throw errors.badRequest(`Idempotency-Key must not start with "${INTERNAL_KEY_PREFIX}" (reserved for the server)`);
   }
 
@@ -403,8 +467,28 @@ async function send(
   }
   const workspaceSettings = (await ctx.repo.getSettings(principal.workspaceId))?.settings ?? null;
   const workspaceFromEmail = workspaceSettings?.fromEmail ?? '';
-  const { to, cc } = await resolveRecipients(ctx, invoice, req, workspaceFromEmail, emails, principal.type === 'agent' || !!unattended);
-  await requireSenderReview(ctx, invoice, workspaceSettings, emails, unattended);
+  let to: string;
+  let cc: string[];
+  if (unattended) {
+    ({ to, cc } = await resolveRecipients(ctx, invoice, req, workspaceFromEmail, emails, true));
+    await requireUnattendedSenderReview(ctx, invoice, workspaceSettings, emails);
+  } else if (principal.type === 'agent') {
+    const assessed = await assessRestrictedSend(ctx, invoice, req, workspaceSettings, emails);
+    ({ to, cc } = assessed);
+    // A retry with the Idempotency-Key of a send that became an approval request answers with that request.
+    if (key) {
+      const earlier = await approvalForSendKey(ctx, key, id, req, assessed);
+      if (earlier) return earlier;
+    }
+    if (assessed.blockers.length) {
+      if (ctx.requestApproval !== false) await requestSendApproval(ctx, invoice, req, assessed, assessed.blockers, key);
+      const first = assessed.blockers[0];
+      noteBlocked(ctx, invoice, first.noteTo, first.code);
+      throw first.error;
+    }
+  } else {
+    ({ to, cc } = await resolveRecipients(ctx, invoice, req, workspaceFromEmail, emails, false));
+  }
   const theme = req.theme ?? config.pdfTheme;
   const filename = pdfFilename(invoice.invoiceNumber);
   const composed = composeInvoiceEmail(invoice, { subject: req.subject, message: req.message, attachmentName: filename });
@@ -573,5 +657,81 @@ export async function listInvoiceEmails(ctx: ServiceContext, rawId: string): Pro
       accountRequired,
       cooldownMinutes: pub.limits.cooldownMinutes,
     },
+  };
+}
+
+const FIXES: Record<SendBlocker['code'], string> = {
+  invoice_needs_review:
+    'Call send_invoice_email anyway (it then asks the user, who approves in the app), or ask the user to review the invoice (“Needs your review”) first.',
+  address_not_confirmed_by_user:
+    'Call send_invoice_email anyway (the user confirms the address when approving), or ask the user to save the client or edit the invoice address themselves.',
+  agent_recipient_override: 'Leave `to` out to email the invoice’s own address, or send anyway and let the user approve the other address.',
+  agent_cc_not_allowed: 'Only cc the workspace’s own email (ccMe), or send anyway and let the user approve the copy.',
+};
+
+/**
+ * POST /invoices/:id/send/preview (MCP `preview_invoice_email`): the email as
+ * it would go out with this body, and every rule that would stop or hold it,
+ * without sending, reserving, noting or asking anything. Needs
+ * `invoices:read` only. Shows no address the caller did not already have:
+ * the recipient is the invoice's own (or the one supplied) and a ccMe copy
+ * is masked unless the caller may read the settings.
+ */
+export async function previewInvoiceEmail(ctx: ServiceContext, rawId: string, body: unknown): Promise<EmailPreviewResponse> {
+  const { principal, deps } = ctx;
+  requireScope(principal, 'invoices:read');
+  const id = parseInvoiceId(rawId);
+  const parsed = sendEmailRequestSchema.safeParse(body ?? {});
+  if (!parsed.success) throw errors.validation(zodDetails(parsed.error));
+  const req = parsed.data;
+  const invoice = await loadSendableInvoice(ctx, id);
+  const blockers: EmailBlocker[] = [];
+  const add = (code: string, message: string, fix: string, approvable = false, fields?: string[]) =>
+    blockers.push({ code, message, fix, approvable, ...(fields ? { fields } : {}) });
+
+  if (!hasScope(principal, 'invoices:send')) {
+    add('insufficient_scope', 'This agent may not send email (it lacks the "invoices:send" permission).', 'Ask for it with request_approval kind "scope.grant" (scopes ["invoices:send"]), or ask the user to send it.');
+  }
+  const config = await loadEmailConfig(deps);
+  if (!config.configured) add('email_not_configured', `Email is not available: ${config.reason}`, 'The site operator has to set up email; meanwhile download the PDF and send it another way.');
+  const emails = createEmailRepository(deps.db);
+  if (config.requireAccount && !(await emails.sendingProfile(principal.workspaceId)).hasAccount) {
+    add('account_required_for_email', accountRequired().message, 'The workspace owner signs in under Settings → Cloud sync & agents. An approval cannot lift this.');
+  }
+  if (statusOf(invoice) === 'void') add('invalid_status_transition', 'Void invoices cannot be sent.', 'Reopen the invoice first (or create a new one).');
+  if (hasHeaderUnsafeChars(invoice.fromName)) add('validation_failed', 'The invoice’s sender name contains line breaks or control characters.', 'Edit the invoice’s fromName.');
+
+  const settings = (await ctx.repo.getSettings(principal.workspaceId))?.settings ?? null;
+  let to: string | null = null;
+  let cc: string[] = [];
+  try {
+    if (principal.type === 'agent') {
+      const assessed = await assessRestrictedSend(ctx, invoice, req, settings, emails);
+      ({ to, cc } = assessed);
+      for (const b of assessed.blockers) add(b.code, b.error.message, FIXES[b.code], true, b.fields);
+    } else {
+      ({ to, cc } = await resolveRecipients(ctx, invoice, req, settings?.fromEmail ?? '', emails, false));
+    }
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    const detail = Array.isArray(error.details) ? (error.details as { message?: string }[])[0]?.message : undefined;
+    add(error.code, detail ?? error.message, 'Fix the recipient (the invoice’s toEmail, or `to` / `cc`) and preview again.');
+  }
+  // A copy to the workspace's own address is only shown in full to callers that can read the settings anyway.
+  const own = normalizeEmail(settings?.fromEmail ?? '');
+  if (!hasScope(principal, 'settings:read')) cc = cc.map((address) => (normalizeEmail(address) === own ? maskEmail(address) : address));
+
+  const theme = req.theme ?? config.pdfTheme;
+  const filename = pdfFilename(invoice.invoiceNumber);
+  const composed = composeInvoiceEmail(invoice, { subject: req.subject, message: req.message, attachmentName: filename });
+  return {
+    ready: blockers.length === 0,
+    to,
+    cc,
+    subject: composed.subject,
+    text: composed.text,
+    attachment: { filename, theme },
+    invoice: { id: invoice.id, invoiceNumber: invoice.invoiceNumber, status: statusOf(invoice), total: invoice.total, currency: invoice.currency },
+    blockers,
   };
 }

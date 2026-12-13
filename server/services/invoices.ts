@@ -33,8 +33,17 @@ export interface ServiceContext {
   principal: Principal;
   /** Request origin for the activity log (services/activity.ts). */
   activity?: ActivityRequest;
-  /** Public app origin (APP_URL or the request origin), for `appUrl` links in agent-facing results. */
-  baseUrl?: string;
+  /**
+   * Public base URL of the app (links for the user, e.g. approval pages).
+   * Falls back to the configured APP_URL. Links are built with server/appLinks.ts.
+   */
+  appUrl?: string;
+  /**
+   * When an agent's call hits a rule only the user may decide: true (default)
+   * turns it into an approval request (202 pending_approval); false keeps the
+   * plain 403 (REST `?request_approval=false`, MCP `request_approval: false`).
+   */
+  requestApproval?: boolean;
 }
 
 /** Precondition from an `If-Match` header: a revision number or `*`. */

@@ -60,6 +60,13 @@ area first.
   `email_confirmed_recipients` rules; a user save approves only the field the
   user actually changed. Add a test in `server/security-review.test.ts` for any
   new path.
+- **User-only decisions**: a rule an agent may not pass (recipient, sender
+  review, sender settings, automatic email, more scopes) does not end in a bare
+  403: raise an approval with `raisePending` (`server/approvals/service.ts`,
+  202 `pending_approval`) unless `ctx.requestApproval === false`, give the 403
+  a `details.next`, and add the kind's preview + execution in
+  `server/approvals/kinds.ts`. Execution re-runs the normal use-case as the
+  user; never let an agent approve (tests in `server/approvals.test.ts`).
 - **Reserved prefixes**: server idempotency keys start with `internal:`;
   clients cannot use that prefix.
 - **Production limits**: PBKDF2 at most 100,000 iterations

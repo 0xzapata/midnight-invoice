@@ -11,7 +11,7 @@
  *   `appUrl` links (server/agentViews.ts `linkResult`); failures are tool
  *   errors with `{ error: { code, message, next?, appUrl?, retryAfter?, requiredScopes? } }`.
  */
-import type { CallToolResult } from '@modelcontextprotocol/server';
+import type { CallToolResult, ScopeChallengeHandler } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Scope } from '../shared/api';
 import { AGENT_PAGE, decodeCursor, encodeCursor } from './cursor';
@@ -23,6 +23,8 @@ export interface ToolConfig<S extends z.ZodObject> {
   annotations: Record<string, boolean>;
   /** Scopes needed besides the main one (the tool is locked without them). */
   also?: Scope[];
+  /** OAuth step-up: the SDK answers 403 insufficient_scope with a larger scope set (server/approvals/mcp.ts). */
+  scopeChallenge?: ScopeChallengeHandler;
 }
 
 /** `scope` null = any credential (e.g. get_my_access). */

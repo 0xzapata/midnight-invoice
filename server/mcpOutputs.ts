@@ -22,6 +22,17 @@ const deleted = loose({ deleted: z.boolean(), id: str });
 const email = loose({ id: str, status: str });
 const preview = loose({ upcoming: z.array(str), nextInvoice: loose({ total: z.number(), lineItems: z.array(loose({})) }).nullable(), placeholders, warnings: z.array(str) });
 const scopeInfo = loose({ scope: str, description: str });
+const approval = loose({ id: str, kind: str, status: str, summary: str, expiresAt: str });
+const pending = {
+  status: z.literal('pending_approval'),
+  approvalId: str,
+  approvalUrl: str,
+  kind: str,
+  summary: str,
+  expiresAt: str,
+  deduplicated: z.boolean(),
+  message: str,
+};
 
 export const OUTPUT_SCHEMAS: Record<string, z.ZodType<Record<string, unknown>>> = {
   // Invoices
@@ -38,8 +49,18 @@ export const OUTPUT_SCHEMAS: Record<string, z.ZodType<Record<string, unknown>>> 
   search: loose({ results: z.array(loose({ type: z.enum(['invoice', 'client', 'template']), id: str, score: z.number() })), ...page, skipped: z.array(loose({})) }),
   list_currencies: loose({ currencies: z.array(loose({ code: str, name: str, symbol: str })) }),
   get_settings: loose({ settings: loose({}), updatedAt: strOrNull }),
+  update_settings: loose({ settings: loose({}), updatedAt: str }),
   // Email
   send_invoice_email: loose({ email, invoice, statusChanged: z.boolean(), replayed: z.boolean() }),
+  preview_invoice_email: loose({
+    ready: z.boolean(),
+    to: strOrNull,
+    cc: z.array(str),
+    subject: str,
+    text: str,
+    invoice: loose({ id: str, invoiceNumber: str }),
+    blockers: z.array(loose({ code: str, message: str, fix: str, approvable: z.boolean() })),
+  }),
   list_invoice_emails: loose({ emails: z.array(email), delivery: loose({ configured: z.boolean() }) }),
   list_pending_reviews: loose({ invoices: z.array(loose({ id: str, invoiceNumber: str, fields: z.array(str) })), note: str }),
   // Clients
@@ -82,10 +103,35 @@ export const OUTPUT_SCHEMAS: Record<string, z.ZodType<Record<string, unknown>>> 
     scopes: z.array(scopeInfo),
     missingScopes: z.array(scopeInfo),
     email: loose({ configured: z.boolean(), canSend: z.boolean(), limits: loose({}) }),
-    links: loose({ agents: str }),
+    userDecisions: str,
+    links: loose({ agents: str, approvals: str }),
   }),
   disconnect_me: loose({ disconnected: z.literal(true), agentId: str }),
+  // Approvals (server/approvals/mcp.ts)
+  request_approval: loose(pending),
+  get_approval: loose({ approval }),
+  list_my_approvals: loose({ approvals: z.array(approval), pendingCount: z.number().int(), ...page }),
+  cancel_approval: loose({ approval }),
 };
+
+/**
+ * Tools whose call may become an approval request (they take
+ * `request_approval`) answer either their normal result or
+ * `{ status: "pending_approval", approvalId, approvalUrl, … }` (or, on the
+ * retry of a URL-elicitation round trip, `{ approval }`). Their schema keeps
+ * the same keys, all optional, plus the pending ones, so both validate and
+ * the root stays an object.
+ */
+export function approvable(schema: z.ZodType<Record<string, unknown>>): z.ZodType<Record<string, unknown>> {
+  const shape = (schema as unknown as z.ZodObject).partial().shape;
+  return z.looseObject({
+    ...shape,
+    status: z.string().optional().describe('"pending_approval" when the call became an approval request (nothing was done yet)'),
+    approvalId: str.optional(),
+    approvalUrl: str.optional(),
+    approval: approval.optional(),
+  });
+}
 
 /** Fallback for a tool added without an entry (the tool test fails on it). */
 export const ANY_OUTPUT = loose({});

@@ -59,7 +59,8 @@ export async function setup(settings: Record<string, unknown> = {}) {
   await client.put('/api/v1/settings', { fromName: 'Studio', fromEmail: 'me@studio.io', fromAddress: 'x', paymentDetails: 'IBAN USER', notes: '', taxRate: 0, currency: 'EUR' }, token);
   const globex = (await client.post('/api/v1/clients', { name: 'Globex', email: CLIENT_EMAIL }, token)).json.client;
   const agent = await connectAgent(client, token, ALL_AGENT);
-  const send = (id: string, as: string, body: unknown = {}) => client.post(`/api/v1/invoices/${id}/send`, body, as);
+  // request_approval=false: these tests check the guards themselves (with approvals on, an agent's held send becomes a 202 approval request; server/approvals.test.ts).
+  const send = (id: string, as: string, body: unknown = {}) => client.post(`/api/v1/invoices/${id}/send?request_approval=false`, body, as);
   return { deps, app, client, token, globex, agent, key: agent.api_key, resend, clock, send };
 }
 
@@ -191,7 +192,7 @@ describe('M1: automatic emails send what the user approved', () => {
     await e.run('2026-12-02T12:00:00.000Z');
     expect(s.resend.calls).toHaveLength(0);
     // Only the user can re-approve; doing so sends the held email at once.
-    expect((await s.client.post(`/api/v1/recurring/${e.id}/approve-email`, undefined, s.key)).status).toBe(403);
+    expect((await s.client.post(`/api/v1/recurring/${e.id}/approve-email?request_approval=false`, undefined, s.key)).status).toBe(403);
     const ok = await s.client.post(`/api/v1/recurring/${e.id}/approve-email`, undefined, s.token);
     expect(ok.json).toMatchObject({ emailed: true, recurring: { lastError: null } });
     expect(s.resend.calls).toHaveLength(1);

@@ -66,7 +66,9 @@ export function errorGuidance(
   baseUrl?: string,
 ): ErrorGuidance {
   const out: ErrorGuidance = {};
-  const next = error.hint?.next ?? NEXT[error.code];
+  // A refusal that names its own next step in details.next (e.g. `request_approval: false` refusals) keeps it.
+  const detailNext = (error.details as { next?: unknown } | undefined)?.next;
+  const next = error.hint?.next ?? (typeof detailNext === 'string' && detailNext ? detailNext : undefined) ?? NEXT[error.code];
   if (next) out.next = next;
   const path = error.hint?.appPath ?? DEFAULT_APP_PATH[error.code];
   const url = path ? appUrl(baseUrl, path) : undefined;

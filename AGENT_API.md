@@ -54,6 +54,7 @@ must never ask a user for a workspace token.
 | `invoices:write` | Create (POST/PUT) and update (PUT/PATCH) invoices, change their status |
 | `invoices:delete` | Delete invoices |
 | `settings:read` | Read the default sender settings |
+| `settings:write` | Change the default currency, tax rate and notes; **propose** changes to the sender name, email, address and payment details (the user approves them, see [Approvals](#approvals)) |
 | `clients:read` | List/search/get saved clients; bill an invoice to a saved client (`clientId`) |
 | `clients:write` | Create, update, archive and delete saved clients |
 | `templates:read` | List/search/get invoice templates; with `invoices:write`, create invoices from a template |
@@ -73,11 +74,16 @@ same holds for `templates:read` / `templates:write` (write includes delete,
 for the same reason as clients: deleting a template never touches the
 invoices made from it).
 The same holds for `invoices:send`: no existing agent can send email until
-the user approves a new registration that asks for it.
+the user approves a new registration that asks for it, and for
+`settings:write`: an agent gets it only by asking (a new registration, a
+[`scope.grant` approval](#asking-for-more-permissions), or OAuth
+re-authorisation).
 
-Settings writes, agent management and workspace deletion require the workspace
-token; no scope grants them. Neither does choosing automatic emailing for a
-recurring schedule (`autoAction: "send_email"`): only the user can turn it on.
+Agent management, approving [approval requests](#approvals) and workspace
+deletion require the workspace token; no scope grants them. Changing the
+sender details in the settings and choosing automatic emailing for a
+recurring schedule (`autoAction: "send_email"`) stay the user's decision: an
+agent can only ask for them, and the user approves or denies in the app.
 
 ## Connect with OAuth (MCP clients)
 
@@ -352,7 +358,15 @@ All bodies are JSON (`Content-Type: application/json`). Errors always look like
 | POST | `/api/v1/clients/:id/review` | workspace token | | `If-Match` required: confirms the client's email address → `{client, confirmed}`; 412 if it changed |
 | GET | `/api/v1/invoices/:id/pdf` | any | `invoices:read` | `application/pdf`, styled like the app's invoice preview; optional `?theme=light\|dark` (default `dark`, the app default; anything else → 400) |
 | GET | `/api/v1/settings` | any | `settings:read` | `{settings,updatedAt}` (defaults + `updatedAt:null` if never saved) |
-| PUT | `/api/v1/settings` | workspace token | | Body = settings object → `{settings,updatedAt}` |
+| PUT | `/api/v1/settings` | any | `settings:write` | Body = settings object (replaces) → `{settings,updatedAt}`; agents: sender fields → 202 `pending_approval`, see [Approvals](#approvals) |
+| PATCH | `/api/v1/settings` | any | `settings:write` | Only the fields in the body → `{settings,updatedAt}`; same agent rule |
+| POST | `/api/v1/invoices/:id/send/preview` | any | `invoices:read` | Same body as `/send` → `{ready, to, cc, subject, text, attachment, invoice, blockers}`; sends and asks nothing |
+| GET | `/api/v1/approvals` | any | | [Approvals](#approvals): workspace token = every request (pending ones with `preview`); agent = its own. `?status=pending,approved&agent_id=&target_id=&limit=` → `{approvals, pendingCount}` |
+| POST | `/api/v1/approvals` | agent key | per kind | Ask up front `{kind, params, note?}` → 202 `pending_approval` |
+| GET | `/api/v1/approvals/:id` | any | | `{approval}`; agents only their own (404 otherwise) |
+| POST | `/api/v1/approvals/:id/approve` | workspace token | | Optional `{revision, scopes}` / `If-Match` → `{approval}` with `status` `approved` (and `result`) or `failed`; agents → 403 |
+| POST | `/api/v1/approvals/:id/deny` | workspace token | | → `{approval}` (`denied`); agents → 403 |
+| POST | `/api/v1/approvals/:id/cancel` | that agent's key | | Withdraw a pending request → `{approval}` (`cancelled`) |
 | POST | `/api/mcp` | any | per tool | MCP Streamable HTTP; GET/DELETE → 405 |
 | POST | `/api/mcp/readonly` | any | per tool | The same MCP server with read-only tools only, whatever the grant ([MCP](#mcp)) |
 
@@ -519,14 +533,30 @@ curl -X POST "$BASE/api/v1/invoices/$ID/send" \
 
 | Field | Default | Rules |
 |---|---|---|
-| `to` | the invoice `toEmail` | Workspace token: any deliverable address. **Agents: must be the invoice `toEmail`.** |
-| `cc` | `[]` | Workspace token: up to 3 addresses. Agents: only the workspace `fromEmail` (settings). |
+| `to` | the invoice `toEmail` | Workspace token: any deliverable address. **Agents: sent directly only to the invoice `toEmail`**; another address becomes an [approval request](#approvals). |
+| `cc` | `[]` | Workspace token: up to 3 addresses. Agents: directly only the workspace `fromEmail` (settings); others need the user's approval. |
 | `ccMe` | `false` | Adds the workspace `fromEmail` (settings) to cc |
 | `subject` | `Invoice <number> from <fromName>` | One line of plain text, ≤ 200 characters; CR/LF and control characters → 400 |
 | `message` | greeting with number, total and due date | Plain text ≤ 2000 characters, replaces the greeting; never HTML (escaped in the HTML part). Invoice number, amount due and due date are always appended. |
 | `theme` | server setting (`light`) | Theme of the attached PDF |
 
 Unknown fields (`from`, `replyTo`, `html`, `bcc`, …) are rejected with 400.
+
+**When an agent's send needs the user.** The recipient and sender rules
+below never let an agent's email go out on its own. Since approvals, a send
+they would refuse with `403 recipient_not_allowed` or `403
+invoice_needs_review` sends nothing and answers `202 pending_approval`
+instead (see [Approvals](#approvals)): the user sees the exact email in the
+app and approves or denies it; approving sends it as the user and also
+approves the sender details / confirms the address shown. Add
+`?request_approval=false` (MCP: `request_approval: false`) to get the 403 as
+before; its `details.next` says how to ask. Limits (429), `void` (409),
+`account_required_for_email`, `email_not_configured` and validation errors
+are never turned into requests. `POST /invoices/:id/send/preview`
+(`invoices:read`, MCP `preview_invoice_email`) shows the email (subject,
+plain-text body, recipients, attachment name) and every rule that would stop
+or hold it (`blockers: [{code, message, fix, approvable}]`) without sending
+or asking anything.
 
 - **From / Reply-To.** From is always the server's sending address (set by the
   site operator), with display name `"<invoice fromName> via Midnight Invoice"`;
@@ -732,7 +762,7 @@ curl -X POST "$BASE/api/v1/recurring" -H "Authorization: Bearer $KEY" -H 'Conten
 | `GET/PUT/PATCH/DELETE /recurring/:id` | read / write | ETag = revision, `If-Match` like templates; PUT replaces the configuration (status and history kept); DELETE is soft and idempotent; generated invoices are kept |
 | `POST /recurring/:id/pause` / `resume` | `recurring:write` | Idempotent. Resume applies the catch-up policy at once |
 | `POST /recurring/:id/run-now` `{period?}` | `recurring:write` | Generates the next period now (201), or returns the invoice already generated for `period` (200) |
-| `POST /recurring/:id/approve-email` | workspace token | Re-approves automatic emailing after an agent changed the template, client or invoice; sends a held email → `{recurring, emailed}` |
+| `POST /recurring/:id/approve-email` | workspace token (agents with `recurring:write` + `invoices:send`: 202 `pending_approval`) | Re-approves automatic emailing after an agent changed the template, client or invoice; sends a held email → `{recurring, emailed}` |
 | `GET /recurring/:id/preview?count=6` | `recurring:read` + `templates:read` | Upcoming dates + the next invoice rendered (placeholders resolved, totals) + any `problem` |
 | `POST /recurring/preview?count=6` | `recurring:read` + `templates:read` (+ `clients:read` when it bills a client) | The same for a schedule that is not saved yet (body = the create fields, `name` optional) → `{schedule:{summary,status,nextRunDate}, upcoming, nextInvoice, placeholders, warnings, problem}`; nothing is stored. Show it to the user before `POST /recurring` |
 | `GET /invoices?recurring_id=` | `invoices:read` | A schedule's generated invoices |
@@ -788,7 +818,12 @@ the end date continues them.
 or device token) can turn it on; an agent cannot choose it, and cannot change,
 resume or run a schedule that has it (it may pause or delete one): emailing a
 client every period without review is the user's decision, not something a
-consent-screen grant should imply. Turning it on needs email to be set up on
+consent-screen grant should imply. An agent with `invoices:send` that tries
+gets `202 pending_approval` (kind `recurring.auto_email`) instead of the 403:
+nothing changes until the user approves the exact configuration in the app
+(see [Approvals](#approvals)); approving applies it as the user, which also
+records the user's email approval. Agents without `invoices:send`, and calls
+with `request_approval=false`, keep the `403 forbidden` (with `details.next`). Turning it on needs email to be set up on
 the server (`503 email_not_configured`; `GET /recurring` returns
 `email: {configured, reason}` for the app) and a client — the schedule's, or
 the template's — whose email address the user entered themselves (`400`
@@ -906,6 +941,82 @@ e.g. a UUID you generate per intended create.
   templates and recurring schedules; REST sync responses do not (they are
   stored by the app), search results and errors do.
 
+### Approvals
+
+Some decisions belong to the user alone: emailing an address or sender
+details an agent wrote, changing the sender details in the settings,
+automatic emailing for a recurring schedule, and more permissions. An agent
+that hits one of these rules does not get a bare 403: nothing is done, an
+**approval request** is stored, and the call answers
+
+```json
+HTTP/1.1 202 Accepted
+Location: /api/v1/approvals/5f0c…
+{"status": "pending_approval", "approvalId": "5f0c…", "approvalUrl": "https://invoices.example.com/approvals?id=5f0c…",
+ "kind": "invoice.send", "summary": "Email invoice INV-0007 to b•••@acme-client.io",
+ "reasons": ["address_not_confirmed_by_user"], "expiresAt": "…", "deduplicated": false, "message": "…"}
+```
+
+(over MCP: the same object as a normal, non-error tool result). Tell the user
+what you asked for and give them `approvalUrl`; then check
+`GET /approvals/:id` (MCP `get_approval`) now and then — not in a tight loop.
+**Do not repeat the call**: once approved, the server has already done it.
+
+| `kind` | Raised by | Approving does |
+|---|---|---|
+| `invoice.send` | `POST /invoices/:id/send` / `send_invoice_email` when a recipient, cc, address or sender rule would refuse an agent | Sends exactly the stored email as the user (idempotency key `internal:approval/<id>`); approves the sender details and confirms the address shown |
+| `settings.update` | `PUT`/`PATCH /settings` / `update_settings` changing `fromName`, `fromEmail`, `fromAddress` or `paymentDetails` (the whole call waits; nothing is applied) | Applies the stored changes as the user |
+| `recurring.auto_email` | creating, changing, resuming or running a schedule with `autoAction: "send_email"` (agent with `invoices:send`); `POST /recurring/:id/approve-email` | Applies the stored change / resume / run / email approval as the user |
+| `scope.grant` | `POST /approvals` / `request_approval` only | Adds the approved scopes to the **same** agent (device-flow agents; OAuth clients re-authorise instead, see below) |
+
+- **Only the user decides.** Approve and deny need the workspace or a device
+  token in the app (`/approvals`); every agent credential gets `403
+  forbidden` (OAuth access tokens are MCP-only, and there is no approve
+  tool). Answers to MCP elicitation forms never count as approval.
+- **Re-checked on approval.** The action runs against the data as it is
+  then. For `invoice.send` the app passes the invoice revision the user saw;
+  a newer revision → `412` and the request stays pending (the user looks
+  again). If the action can no longer be done (invoice deleted or void,
+  schedule changed, limits), the request becomes `failed` with
+  `result.error`; a temporary failure (429, 502, 503) keeps it pending.
+- **Reused, limited, expiring.** An identical open request from the same
+  agent is reused (`deduplicated: true`). At most 20 open requests per agent
+  (more → `429 approval_limit_reached`). Requests expire after 7 days
+  (`expired`); revoking an agent cancels its open requests.
+- **Opting out.** `?request_approval=false` on REST (MCP argument
+  `request_approval: false`) returns the old 403; its `details.next` explains
+  how to ask instead.
+- **Asking up front.** `POST /api/v1/approvals` (MCP `request_approval`)
+  with `{kind, params, note?}`: `invoice.send` → `params` = the send body plus
+  `invoiceId`; `settings.update` → `{changes}`; `recurring.auto_email` →
+  `{scheduleId, action: "resume"|"run_now"|"approve_email", period?}`;
+  `scope.grant` → `{scopes}`. `note` (≤ 500 characters) is shown to the user
+  as plain text. A request needs the scopes its action needs (`invoices:send`
+  for emails, `settings:write`, `recurring:write` + `invoices:send`).
+- **Statuses**: `pending` → `approved` (`result` says what was done: email,
+  invoice, fields, schedule or scopes) | `denied` | `expired` | `cancelled`
+  (the agent withdrew it: `POST /approvals/:id/cancel`, MCP `cancel_approval`)
+  | `failed` (`result.error`).
+
+#### Asking for more permissions
+
+A device-flow agent asks with `request_approval` / `POST /approvals`, kind
+`scope.grant`, `params: {scopes: [...]}`; the user sees the permissions that
+would be **added** and may approve some of them. Its key keeps working and
+gets the approved scopes (activity `agent.scopes_granted`). An OAuth-connected
+MCP client calling `request_approval` with kind `scope.grant` gets the MCP
+step-up answer instead: HTTP 403 with `WWW-Authenticate: Bearer
+error="insufficient_scope", scope="<current + requested>"`, and the client
+re-authorises; the consent screen marks the new permissions.
+
+#### Elicitation
+
+MCP clients that declare URL-mode elicitation (2026-era protocol) get the
+pending request as an `elicitation/create` with the `approvalUrl` instead of
+the structured result; retrying the call (with the request state) returns the
+request's current status and never runs the action again. Whatever a client
+answers in an elicitation form is never an approval.
+
 ### Activity log
 
 Every write in the workspace leaves one entry in an append-only activity log:
@@ -963,6 +1074,16 @@ logged.
 | `account.recovery_key_created` / `_rotated` / `_disabled` | the workspace's original token (recovery key) was created, replaced or turned off | |
 | `account.deleted` | the owner deleted their account and kept the workspace | |
 | `account.disabled` | the site operator disabled the owning account (actor `system`) | |
+| `approval.requested` | an agent's call became an [approval request](#approvals) (actor = the agent; entity `approval`, label = the summary) | `{approval:{id, kind, requestedBy, reasons}}` |
+| `approval.approved` / `approval.denied` | the user decided a request | `{approval}` |
+| `approval.failed` | the user approved, but the action could no longer be carried out | `{approval, reason}` |
+| `approval.expired` / `approval.cancelled` | nobody decided it in 7 days, or the agent withdrew it / was revoked (actor `system` or the agent) | `{approval}` |
+| `agent.scopes_granted` | an approved `scope.grant` added permissions to an agent | `{scopes, previousScopes}` |
+
+The entry of the action an approval carried out (e.g. `invoice.emailed`,
+`settings.updated`, `recurring.updated`) is attributed to the user and
+carries `changes.approval = {id, kind, requestedBy}` ("requested by agent X,
+approved by you").
 
 New features add `<entity>.<verb>` codes; clients must accept codes they do
 not know. Entries never contain document bodies, field values, tokens or keys:
@@ -1090,6 +1211,7 @@ Tools (only those your scopes allow are listed; calling one you lack answers `in
 | `delete_invoice` | `invoices:delete` | destructive, idempotent | `{id}` |
 | `get_settings` | `settings:read` | read-only | `{}` |
 | `list_currencies` | — | read-only | `{}` → `{currencies:[{code,name,symbol}]}` |
+| `update_settings` | `settings:write` | destructive, idempotent | `{fromName?, fromEmail?, fromAddress?, paymentDetails?, notes?, taxRate?, currency?, request_approval?}` (PATCH semantics) → `{settings, updatedAt}`, or `pending_approval` for sender fields |
 | `list_clients` | `clients:read` | read-only | `{query?, limit?, cursor?, detail?}` → `{clients, nextCursor, truncated}` (search by name/email) |
 | `get_client` | `clients:read` | read-only | `{id}` |
 | `create_client` | `clients:write` | not destructive | `ClientInput` + `idempotencyKey?` |
@@ -1113,11 +1235,16 @@ Tools (only those your scopes allow are listed; calling one you lack answers `in
 | `run_recurring_now` | `recurring:write` (+ same) | idempotent per period | `{id, period?}` → same as `POST /recurring/:id/run-now` |
 | `delete_recurring` | `recurring:write` | destructive, idempotent | `{id}` (generated invoices are kept) |
 | `get_my_activity` | `activity:read` | read-only | `{action?, entity_type?, entity_id?, since?, until?, cursor?, limit?}` → this agent's own activity entries + `nextCursor` (same as `GET /activity`) |
-| `send_invoice_email` | `invoices:send` | not read-only, not idempotent, open-world | `{id, cc_me?, subject?, message?, theme?, idempotency_key?}` → same as `POST /invoices/:id/send` (always to the invoice `toEmail`; confirm with the user first) |
+| `send_invoice_email` | `invoices:send` | not read-only, not idempotent, open-world | `{id, to?, cc?, cc_me?, subject?, message?, theme?, idempotency_key?, request_approval?}` → same as `POST /invoices/:id/send` (directly only to the invoice `toEmail`, otherwise `pending_approval`; confirm with the user first) |
+| `preview_invoice_email` | `invoices:read` | read-only | `{id, to?, cc?, cc_me?, subject?, message?, theme?}` → same as `POST /invoices/:id/send/preview` |
 | `list_invoice_emails` | `invoices:read` | read-only | `{id}` → same as `GET /invoices/:id/emails`, addresses masked |
 | `get_my_access` | — | read-only | `{}` → who you are, granted and missing scopes, locked tools, email limits and usage, links (see [Agent helpers](#agent-helpers)) |
 | `list_pending_reviews` | `invoices:read` | read-only | `{}` → same as `GET /agents/me/reviews` (agents only) |
 | `disconnect_me` | — | destructive | `{confirm: true}` → same as `DELETE /agents/me` (agents only; only when the user asks) |
+| `request_approval` | any | not destructive, idempotent | `{kind, params, note?}` → `pending_approval` (see [Approvals](#approvals)) |
+| `get_approval` | any | read-only | `{id}` → `{approval}` (own requests only) |
+| `list_my_approvals` | any | read-only | `{status?, target_id?, limit?, cursor?}` → `{approvals, pendingCount, nextCursor, truncated}` |
+| `cancel_approval` | any | not destructive | `{id}` → `{approval}` (`cancelled`) |
 
 `create_invoice` and `update_invoice` accept `clientId` (rules as in
 [Billing a saved client](#billing-a-saved-client)); their descriptions tell
@@ -1129,6 +1256,13 @@ tools tell the model to confirm cadence, start date, time zone and end with
 the user before creating or changing a schedule, and to pass `period` to
 `run_recurring_now`. `list_invoices` takes `recurring_id` for a schedule's
 generated invoices.
+
+The tools that can need the user (`send_invoice_email`, `update_settings`,
+`create_recurring`, `update_recurring`, `resume_recurring`,
+`run_recurring_now`) take `request_approval` (default `true`); a
+`pending_approval` result is not an error (their output schemas allow it:
+the usual keys become optional and `status`, `approvalId`, `approvalUrl` are
+added).
 
 **Results.** Every tool declares an `outputSchema`; results carry compact
 JSON as text and as `structuredContent`. List tools and `search` return
@@ -1203,7 +1337,8 @@ addresses the user has confirmed.
 | 412 | `precondition_failed` |
 | 413 | `payload_too_large` |
 | 415 | `unsupported_media_type` |
-| 429 | `rate_limited` (+ `Retry-After` and `RateLimit-*` headers; email limits add `details.reason` and `details.limit`) |
+| 202 | not an error: `pending_approval` (an [approval request](#approvals) was created; nothing was done yet) |
+| 429 | `rate_limited` (+ `Retry-After` and `RateLimit-*` headers; email limits add `details.reason` and `details.limit`), `approval_limit_reached` (20 open approval requests per agent) |
 | 502 | `email_send_failed` (the email provider refused or failed; `details.email` is the recorded attempt) |
 | 503 | `email_not_configured` (no email provider set up on this server), `maintenance` (site in maintenance mode; `message` is the operator's notice, + `Retry-After`; `/health` keeps answering). Treat it and `workspace_suspended` as "pause and retry later", not as a rejection of your request. |
 | 503 | `recurring_disabled` (recurring generation switched off by the site; run-now only) |

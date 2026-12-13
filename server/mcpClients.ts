@@ -54,7 +54,7 @@ export function registerClientTools(tool: ToolRegistrar, ctx: ServiceContext): v
       const res = await clients.listClients(ctx, { q: query, limit: limit ?? AGENT_PAGE.default, ...keysetFrom(cursor, 'clients') });
       const nextCursor = keysetNext('clients', res.next);
       return json({
-        clients: detail === 'full' ? res.clients : res.clients.map((c) => clientBrief(c, ctx.baseUrl)),
+        clients: detail === 'full' ? res.clients : res.clients.map((c) => clientBrief(c, ctx.appUrl)),
         nextCursor,
         truncated: res.hasMore,
         hasMore: res.hasMore,

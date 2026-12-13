@@ -248,6 +248,7 @@ describe('authorization code flow with PKCE', () => {
       'list_invoice_emails',
       'list_invoices',
       'list_pending_reviews',
+      'preview_invoice_email',
     ]);
 
     const agents = await client.get('/api/v1/agents', ws.token);

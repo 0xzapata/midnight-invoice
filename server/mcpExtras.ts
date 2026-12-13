@@ -80,7 +80,7 @@ async function guarded(ctx: Ctx, read: () => Promise<ReadResourceResult>): Promi
   try {
     return await read();
   } catch (error) {
-    if (error instanceof ApiError) throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message, error.toBody(ctx.baseUrl).error);
+    if (error instanceof ApiError) throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message, error.toBody(ctx.appUrl).error);
     throw error;
   }
 }
@@ -97,7 +97,7 @@ function toBase64(bytes: Uint8Array): string {
 
 export function registerResourcesAndPrompts(server: McpServer, ctx: Ctx, _readOnly: boolean): void {
   const p = ctx.principal;
-  const base = ctx.baseUrl;
+  const base = ctx.appUrl;
 
   if (hasScope(p, 'invoices:read')) {
     server.registerResource(

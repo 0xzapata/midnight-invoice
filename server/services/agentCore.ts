@@ -51,7 +51,7 @@ export async function describeAccess(
   opts: { lockedTools?: { name: string; requiredScopes: Scope[] }[]; readOnly?: boolean } = {},
 ): Promise<AgentAccess> {
   const p = ctx.principal;
-  const base = ctx.baseUrl ?? '';
+  const base = ctx.appUrl ?? '';
   const pub = emailPublicConfig(ctx.deps);
   const config = await loadEmailConfig(ctx.deps);
   let canSend = config.configured && hasScope(p, 'invoices:send') && !opts.readOnly;
@@ -87,11 +87,16 @@ export async function describeAccess(
       },
       used,
     },
+    userDecisions:
+      'Some actions are the user’s decision whatever your scopes: emailing an address or sender details an agent wrote, changing sender settings (settings:write), ' +
+      'automatic recurring email, more permissions. Such a call does nothing and returns status "pending_approval" with an approvalUrl (REST: 202); ' +
+      'tell the user and check the outcome with get_approval (GET /approvals/{id}). Pass request_approval: false to get the plain 403 instead.',
     links: {
       app: appUrl(base, APP_PATHS.home) ?? '/',
       agents: appUrl(base, APP_PATHS.agents) ?? APP_PATHS.agents,
       activity: appUrl(base, APP_PATHS.activity) ?? APP_PATHS.activity,
       settings: appUrl(base, APP_PATHS.settings) ?? APP_PATHS.settings,
+      approvals: appUrl(base, APP_PATHS.approvals) ?? APP_PATHS.approvals,
       mcp: `${base}/api/mcp`,
       mcpReadOnly: `${base}/api/mcp/readonly`,
       openapi: `${base}${API_BASE_PATH}/openapi.json`,
@@ -121,7 +126,7 @@ export async function listPendingReviews(ctx: ServiceContext): Promise<PendingRe
     const values = { fromName: row.from_name, fromEmail: row.from_email, paymentDetails: row.payment_details };
     const fields = await unreviewedSenderFields(emails, p.workspaceId, values, settings);
     if (!fields.length) continue;
-    const url = appUrl(ctx.baseUrl, APP_PATHS.invoice(row.id));
+    const url = appUrl(ctx.appUrl, APP_PATHS.invoice(row.id));
     invoices.push({ id: row.id, invoiceNumber: row.invoice_number, fields, ...(url ? { appUrl: url } : {}) });
   }
   return {

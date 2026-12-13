@@ -167,7 +167,7 @@ describe.each<Mode>(['legacy', 'modern'])('official MCP client SDK OAuth flow (%
     const second = connect(env, provider, mode);
     await second.done;
     const tools = scopedToolNames((await second.client.listTools()).tools);
-    expect(tools).toEqual(['get_client', 'get_invoice', 'get_invoice_pdf', 'get_invoice_summary', 'get_next_invoice_number', 'list_clients', 'list_invoice_emails', 'list_invoices', 'list_pending_reviews']);
+    expect(tools).toEqual(['get_client', 'get_invoice', 'get_invoice_pdf', 'get_invoice_summary', 'get_next_invoice_number', 'list_clients', 'list_invoice_emails', 'list_invoices', 'list_pending_reviews', 'preview_invoice_email']);
     const listed = await second.client.callTool({ name: 'list_invoices', arguments: {} });
     expect(listed.isError).toBeFalsy();
     await second.client.close();

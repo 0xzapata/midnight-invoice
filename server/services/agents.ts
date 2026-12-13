@@ -2,6 +2,7 @@
  * Agent registration (device-authorization flow modelled on RFC 8628),
  * approval, token redemption, listing and revocation.
  */
+import { cancelApprovalsOfRevokedAgent } from '../approvals/service';
 import type {
   AgentRegistrationPreview,
   AgentSummary,
@@ -313,5 +314,7 @@ async function revoke(ctx: Ctx, principal: Principal, agentId: string, action: '
     // Its recurring schedules stop with it (security review): paused with a visible reason for the user to review.
     const name = (await ctx.repo.listAgents(principal.workspaceId)).find((a) => a.id === agentId)?.name ?? null;
     await pauseSchedulesOfRevokedAgent(ctx.deps, principal.workspaceId, { id: agentId, name });
+    // Its open approval requests end with it (approval.cancelled, actor system).
+    await cancelApprovalsOfRevokedAgent(ctx, principal.workspaceId, agentId);
   }
 }

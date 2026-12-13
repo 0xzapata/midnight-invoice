@@ -15,6 +15,8 @@ export const APP_PATHS = {
   agents: '/agents',
   activity: '/activity',
   settings: '/?tab=settings',
+  approvals: '/approvals',
+  approval: (id: string) => `/approvals?id=${encodeURIComponent(id)}`,
 } as const;
 
 export type AppEntityKind = 'invoice' | 'client' | 'template' | 'recurring';

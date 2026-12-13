@@ -78,6 +78,7 @@ describe('workspace deletion', () => {
     const user = `user-${now}`;
     await db.batch([
       db.prepare('INSERT INTO workspace_suspensions (workspace_id, suspended_at) VALUES (?, ?)').bind(ws.workspace.id, now),
+      // OR REPLACE: the telemetry flush (coalesced over 2 s) may already have written this row under load.
       db.prepare('INSERT OR REPLACE INTO workspace_activity (workspace_id, last_seen_at) VALUES (?, ?)').bind(ws.workspace.id, now),
       db.prepare("INSERT INTO users (id, workos_user_id, email, email_verified, created_at) VALUES (?, ?, 'u@example.org', 1, ?)").bind(user, `wos-${now}`, now),
       db.prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)").bind(ws.workspace.id, user, now),
@@ -89,6 +90,8 @@ describe('workspace deletion', () => {
         )
         .bind(ws.workspace.id, new Date(now).toISOString(), new Date(now).toISOString()),
     ]);
+    // approval_requests: an agent asks the user for more permissions.
+    expect((await client.post('/api/v1/approvals', { kind: 'scope.grant', params: { scopes: ['templates:read'] } }, agentClients.api_key)).status).toBe(202);
     // The other workspace has data of its own.
     expect((await client.post('/api/v1/invoices', sampleInvoice({ toEmail: 'billing@acme-client.io' }), other.token)).status).toBe(201);
 

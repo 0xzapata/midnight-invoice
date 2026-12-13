@@ -33,7 +33,9 @@ import { registerAgentCoreRoutes } from './routes/agentCore';
 import { idempotentCreate } from './routes/idempotent';
 import { noteRejectedAgentKey, parseBulkUploadHeader, type ActivityRequest } from './services/activity';
 import { downloadInvoicePdf } from './services/invoicePdf';
-import { putSettings } from './services/settings';
+import { patchSettings, putSettings } from './services/settings';
+import { isApprovalPending, pendingApprovalResponse } from './approvals/pending';
+import { registerApprovalRoutes } from './approvals/routes';
 
 export type AppEnv = { Variables: { principal: Principal } };
 
@@ -44,6 +46,8 @@ export function createApp(deps: AppDeps) {
 
   app.onError((error, c) => {
     if (error instanceof ApiError) return error.toResponse(publicBaseUrl(c, deps.config.appUrl));
+    // An agent's call that needs the user: 202 with the pending request (server/approvals).
+    if (isApprovalPending(error)) return pendingApprovalResponse(error.response);
     deps.logError?.(`Unhandled error on ${c.req.method} ${c.req.path}`, error);
     return errors.internal().toResponse();
   });
@@ -110,7 +114,9 @@ export function createApp(deps: AppDeps) {
     deps,
     principal: c.get('principal'),
     activity: activityOf(c),
-    baseUrl: publicBaseUrl(c, deps.config.appUrl),
+    appUrl: publicBaseUrl(c, deps.config.appUrl),
+    // `?request_approval=false`: answer a call that needs the user with the 403 instead of an approval request.
+    requestApproval: c.req.query('request_approval') !== 'false',
   });
   const actx = (c: Context) => ({ repo, deps, activity: activityOf(c) });
   const withEtag = (c: Context<AppEnv>, invoice: { revision: number }) => c.header('etag', invoices.etagOf(invoice));
@@ -262,10 +268,12 @@ export function createApp(deps: AppDeps) {
 
   // --- Settings ---------------------------------------------------------------
   v1.get('/settings', auth, async (c) => c.json(await invoices.getSettings(svc(c))));
-  v1.put('/settings', auth, async (c) => {
-    requireUser(c.get('principal'));
-    return c.json(await putSettings(svc(c), await readJsonRequired(c, LIMITS.invoiceBodyBytes)));
-  });
+  // Workspace token: everything. Agents: settings:write, and sender details only through an approval (services/settings.ts).
+  v1.put('/settings', auth, async (c) => c.json(await putSettings(svc(c), await readJsonRequired(c, LIMITS.invoiceBodyBytes))));
+  v1.patch('/settings', auth, async (c) => c.json(await patchSettings(svc(c), await readJsonRequired(c, LIMITS.invoiceBodyBytes))));
+
+  // --- Approvals: agent requests, user approves (server/approvals/routes.ts) -------
+  registerApprovalRoutes(v1, auth, svc);
 
   // --- OAuth for the MCP endpoint (server/oauth/routes.ts) ------------------------
   const oauthRepo = registerOAuthRoutes(app, v1, auth, deps);

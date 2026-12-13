@@ -13,6 +13,7 @@ import { emailOpenApiPaths, emailOpenApiSchemas } from './openapiEmail';
 import { activityOpenApiPaths, activityOpenApiSchemas } from './openapiActivity';
 import { recurringOpenApiPaths, recurringOpenApiSchemas } from './recurring/openapi';
 import { agentOpenApiPaths, agentOpenApiSchemas, withIdempotentCreates } from './openapiAgent';
+import { approvalOpenApiPaths, approvalOpenApiSchemas, settingsWriteDocs } from './approvals/openapi';
 import { DEFAULT_INVOICE_THEME, INVOICE_THEMES } from '@/components/invoice/invoiceTheme';
 import { APP_VERSION } from '../shared/version';
 
@@ -208,6 +209,7 @@ export function buildOpenApiDocument(baseUrl: string) {
         ...activityOpenApiSchemas,
         ...recurringOpenApiSchemas,
         ...agentOpenApiSchemas,
+        ...approvalOpenApiSchemas,
         Workspace: { type: 'object', required: ['id', 'createdAt'], properties: { id: str(), createdAt: str({ format: 'date-time' }) } },
         LineItem: {
           type: 'object',
@@ -328,6 +330,7 @@ export function buildOpenApiDocument(baseUrl: string) {
       ...activityOpenApiPaths,
       ...recurringOpenApiPaths,
       ...agentOpenApiPaths,
+      ...approvalOpenApiPaths,
       '/workspaces': {
         post: {
           summary: 'Create an anonymous workspace',
@@ -534,12 +537,14 @@ export function buildOpenApiDocument(baseUrl: string) {
       ...emailOpenApiPaths,
       '/settings': {
         get: { summary: 'Default sender settings', ...scoped('settings:read'), responses: { 200: ok('Settings', { type: 'object', properties: { settings: ref('Settings'), updatedAt: { type: ['string', 'null'] } } }), 401: E[401], 403: E[403] } },
-        put: {
-          summary: 'Replace default sender settings',
-          ...userOnly,
+        put: settingsWriteDocs.put({
           requestBody: { required: true, content: jsonContent(ref('Settings')) },
-          responses: { 200: ok('Saved', { type: 'object', properties: { settings: ref('Settings'), updatedAt: str() } }), 400: E[400], 401: E[401], 403: E[403] },
-        },
+          responses: { 200: ok('Saved', { type: 'object', properties: { settings: ref('Settings'), updatedAt: str() } }), 202: settingsWriteDocs.pending202, 400: E[400], 401: E[401], 403: E[403] },
+        }),
+        patch: settingsWriteDocs.patch({
+          requestBody: { required: true, content: jsonContent({ type: 'object', additionalProperties: false, description: 'Any subset of the Settings fields' }) },
+          responses: { 200: ok('Saved', { type: 'object', properties: { settings: ref('Settings'), updatedAt: str() } }), 202: settingsWriteDocs.pending202, 400: E[400], 401: E[401], 403: E[403] },
+        }),
       },
     }, ['/invoices', '/clients', '/templates', '/templates/{id}/instantiate', '/recurring']),
     'x-mcp': {

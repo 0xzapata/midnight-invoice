@@ -57,6 +57,12 @@ export interface ActivityRequest {
   waitUntil?: (promise: Promise<unknown>) => void;
   /** Reports a failure the transport answers with 200 (MCP tool errors) to request telemetry (`setTelemetryDetail`). */
   telemetry?: (detail: { status: number; errorCode: string }) => void;
+  /**
+   * Set while the user's approval of an agent's request is carried out
+   * (server/approvals): every entry recorded meanwhile carries
+   * `changes.approval`, so "You emailed INV-7" also says which agent asked.
+   */
+  approval?: NonNullable<ActivityChanges['approval']>;
 }
 
 /** What recording needs. `ServiceContext` (services/invoices.ts) satisfies it. */
@@ -124,7 +130,8 @@ function rowOf(ctx: ActivityContext, input: ActivityInput) {
   if (!workspaceId) throw new Error('recordActivity needs a workspace');
   const now = ctx.deps.clock();
   const req = ctx.activity;
-  const changes = input.changes && Object.keys(input.changes).length > 0 ? JSON.stringify(input.changes) : null;
+  const merged = req?.approval && !input.changes?.approval ? { ...input.changes, approval: req.approval } : input.changes;
+  const changes = merged && Object.keys(merged).length > 0 ? JSON.stringify(merged) : null;
   return {
     workspace_id: workspaceId,
     id: newActivityId(now.getTime()),
