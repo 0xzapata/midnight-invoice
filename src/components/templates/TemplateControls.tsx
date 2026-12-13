@@ -52,7 +52,7 @@ export function TemplatePicker({
             size="sm"
             aria-haspopup="listbox"
             aria-expanded={open}
-            aria-label={selected ? `Template: ${selected.name}. Apply a template` : 'Apply a template'}
+            aria-label={selected ? `Template: ${selected.name}. Apply a template` : 'From template: apply a template'}
             className="h-8 min-w-0 max-w-[13rem] justify-between gap-1 text-xs"
           >
             <FileStack className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -61,7 +61,7 @@ export function TemplatePicker({
           </Button>
         )}
       </PopoverTrigger>
-      <PopoverContent className="w-[min(20rem,calc(100vw-2rem))] p-0" align={align}>
+      <PopoverContent className="w-[min(20rem,calc(100vw-2rem))] p-0" align={align} aria-label="Choose template">
         <Command>
           <CommandInput placeholder="Search templates…" />
           <CommandList>

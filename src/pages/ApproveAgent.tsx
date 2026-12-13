@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 import { PageHeader } from '@/components/PageHeader';
+import { HumanDecisionNote } from '@/components/agents/HumanDecisionNote';
 import { EnableCloudSyncCard } from '@/components/sync/CloudSyncSettings';
 import { SCOPE_INFO } from '@/components/agents/scopes';
 import { api } from '@/lib/api';
@@ -213,6 +214,7 @@ export function ScopeChoice({ scope, checked, onChange }: { scope: Scope; checke
 function Review({ registration, onReset }: { registration: Registration; onReset: () => void }) {
   const queryClient = useQueryClient();
   const now = useNow();
+  const decisionId = useId();
   const [selected, setSelected] = useState<Scope[]>(registration.requestedScopes);
   const [outcome, setOutcome] = useState<{ type: 'approved'; scopes: Scope[] } | { type: 'denied' } | null>(null);
   const remainingMs = Date.parse(registration.expiresAt) - now;
@@ -290,7 +292,7 @@ function Review({ registration, onReset }: { registration: Registration; onReset
         </div>
       )}
 
-      <div className="flex gap-3 border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
+      <div id={`${decisionId}-warning`} className="flex gap-3 border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
         <div className="space-y-1 text-foreground">
           <p className="font-medium">Only approve if you started this yourself, just now.</p>
@@ -332,11 +334,17 @@ function Review({ registration, onReset }: { registration: Registration; onReset
         </p>
       )}
 
+      <HumanDecisionNote id={`${decisionId}-human`} subject="agent" />
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Button variant="outline" onClick={() => deny.mutate()} disabled={busy} className="text-destructive hover:text-destructive">
+        <Button variant="outline" onClick={() => deny.mutate()} disabled={busy} className="text-destructive hover:text-destructive" data-testid="consent-deny">
           {deny.isPending ? 'Denying…' : 'Deny'}
         </Button>
-        <Button onClick={() => approve.mutate()} disabled={busy || selected.length === 0}>
+        <Button
+          onClick={() => approve.mutate()}
+          disabled={busy || selected.length === 0}
+          aria-describedby={`${decisionId}-human ${decisionId}-warning`}
+          data-testid="consent-approve"
+        >
           {approve.isPending ? 'Approving…' : narrowed ? `Approve ${selected.length} of ${registration.requestedScopes.length} permissions` : 'Approve'}
         </Button>
       </div>

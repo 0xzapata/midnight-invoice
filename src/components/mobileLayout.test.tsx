@@ -47,7 +47,7 @@ const invoice: Invoice = {
 
 describe('mobile layouts', () => {
   it('invoice rows: details full width on phones, then amount and actions on one row; never breaks inside the number or date', () => {
-    render(<InvoiceList invoices={[invoice]} onView={() => {}} onLoadSession={() => {}} onDuplicate={() => {}} onDelete={() => {}} />);
+    render(<InvoiceList invoices={[invoice]} onView={() => {}} onLoadSession={() => {}} onDuplicate={() => {}} onDelete={() => {}} />, { wrapper: MemoryRouter });
     const row = screen.getByTestId('invoice-row');
     expect(row).toHaveClass('grid', 'grid-cols-[minmax(0,1fr)_auto]', 'sm:grid-cols-[auto_minmax(0,1fr)_auto]');
     // The file icon only from sm up.
@@ -74,6 +74,6 @@ describe('mobile layouts', () => {
   it('dashboard header and tabs fit at 320 px', () => {
     render(<MemoryRouter><Index /></MemoryRouter>);
     expect(screen.getByRole('heading', { level: 1 })).toHaveClass('truncate', 'max-[359px]:sr-only');
-    expect(screen.getByRole('button', { name: /coming soon/i }).querySelector('span')).toHaveClass('sr-only', 'sm:not-sr-only');
+    expect(screen.getByRole('tab', { name: /coming soon/i }).querySelector('span')).toHaveClass('sr-only', 'sm:not-sr-only');
   });
 });

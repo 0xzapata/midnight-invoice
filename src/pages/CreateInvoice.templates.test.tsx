@@ -81,7 +81,7 @@ describe('an invoice created from a template passes the save validation', () => 
     openDraftFromTemplate('');
     await user.click(screen.getByRole('button', { name: /save invoice/i }));
     expect(await screen.findByText('Your name/company is required')).toBeInTheDocument();
-    expect(toast.error).toHaveBeenCalledWith('Fix the highlighted fields to save this invoice');
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/^Fix the highlighted fields to save this invoice: .*Name \/ Company/));
     expect(useInvoiceStore.getState().invoices).toHaveLength(0);
     await fill(user, screen.getByLabelText('Name / Company'), 'Ada Ltd');
     await user.click(screen.getByRole('button', { name: /save invoice/i }));

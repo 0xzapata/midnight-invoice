@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { Plus, FileText, Settings, Sparkles, Paperclip, Save, Repeat } from 'lucide-react';
 import { toast } from 'sonner';
@@ -25,6 +25,14 @@ import { duplicateInvoiceData } from '@/lib/duplicateInvoice';
 
 type Tab = 'invoices' | 'settings' | 'coming';
 const TABS: readonly Tab[] = ['invoices', 'settings', 'coming'];
+const TAB_INFO: Record<Tab, { label: ReactNode; icon: typeof FileText }> = {
+  invoices: {
+    label: <span className="whitespace-nowrap"><span className="hidden sm:inline">Your </span>Invoices</span>,
+    icon: FileText,
+  },
+  settings: { label: 'Settings', icon: Settings },
+  coming: { label: <span className="sr-only whitespace-nowrap sm:not-sr-only">Coming Soon</span>, icon: Sparkles },
+};
 
 const Index = () => {
   const navigate = useNavigate();
@@ -56,6 +64,21 @@ const Index = () => {
     setSearchParams(tab === 'invoices' ? {} : { tab }, { replace: true });
   };
 
+  // Tabs pattern: Left/Right (wrapping), Home and End select and focus a tab.
+  const onTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const index = TABS.indexOf(activeTab);
+    const next =
+      e.key === 'ArrowRight' ? TABS[(index + 1) % TABS.length]
+      : e.key === 'ArrowLeft' ? TABS[(index - 1 + TABS.length) % TABS.length]
+      : e.key === 'Home' ? TABS[0]
+      : e.key === 'End' ? TABS[TABS.length - 1]
+      : null;
+    if (!next) return;
+    e.preventDefault();
+    selectTab(next);
+    document.getElementById(`dashboard-tab-${next}`)?.focus();
+  };
+
   const handleSaveSettings = () => {
     updateSettings(localSettings);
     toast.success('Settings saved successfully');
@@ -81,11 +104,11 @@ const Index = () => {
     <div className="min-h-screen bg-background">
       {/* Development Mode Banner */}
       {env.VITE_APP_ENV === "DEVELOPMENT" && (
-        <div className="w-full bg-primary/10 border-b border-primary/20 py-1.5 text-center">
+        <aside aria-label="Development mode" className="w-full bg-primary/10 border-b border-primary/20 py-1.5 text-center">
           <span className="text-[11px] font-medium tracking-widest uppercase text-primary">
             Development Mode
           </span>
-        </div>
+        </aside>
       )}
 
       {/* Header */}
@@ -101,7 +124,7 @@ const Index = () => {
           <div className="flex shrink-0 items-center gap-1 sm:gap-2">
             <SyncStatusIndicator />
             <HeaderNav />
-            <Button size="sm" onClick={() => navigate('/create', { viewTransition: true })}>
+            <Button size="sm" onClick={() => navigate('/create', { viewTransition: true })} data-testid="invoice-new">
               <Plus className="w-4 h-4 sm:mr-2" aria-hidden="true" />
               <span className="sr-only sm:not-sr-only">New Invoice</span>
             </Button>
@@ -112,47 +135,41 @@ const Index = () => {
       {/* Main Content */}
       <main className="container py-8">
         <div className="max-w-3xl mx-auto">
-          {/* Tabs */}
+          {/* Tabs (ARIA tabs: arrow keys move between them) */}
           {/* Tab icons and the "Coming Soon" label are dropped below sm so the row fits at 320 px. */}
           <div className="flex gap-3 sm:gap-4 mb-8 border-b border-border">
-            <button
-              onClick={() => selectTab('invoices')}
-              className={`flex items-center gap-2 pb-3 px-1 text-sm font-medium border-b-2 transition-colors ${
-                activeTab === 'invoices'
-                  ? 'border-primary text-foreground'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <FileText className="hidden w-4 h-4 sm:block" aria-hidden="true" />
-              <span className="whitespace-nowrap"><span className="hidden sm:inline">Your </span>Invoices</span>
-            </button>
-            <button
-              onClick={() => selectTab('settings')}
-              className={`flex items-center gap-2 pb-3 px-1 text-sm font-medium border-b-2 transition-colors ${
-                activeTab === 'settings'
-                  ? 'border-primary text-foreground'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <Settings className="hidden w-4 h-4 sm:block" aria-hidden="true" />
-              Settings
-            </button>
-            <button
-              onClick={() => selectTab('coming')}
-              className={`flex items-center gap-2 pb-3 px-1 text-sm font-medium border-b-2 transition-colors ${
-                activeTab === 'coming'
-                  ? 'border-primary text-foreground'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <Sparkles className="w-4 h-4" aria-hidden="true" />
-              <span className="sr-only whitespace-nowrap sm:not-sr-only">Coming Soon</span>
-            </button>
+            <div role="tablist" aria-label="Dashboard" className="flex gap-3 sm:gap-4" onKeyDown={onTabKeyDown}>
+              {TABS.map((tab) => {
+                const { label, icon: Icon } = TAB_INFO[tab];
+                const selected = activeTab === tab;
+                return (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    id={`dashboard-tab-${tab}`}
+                    aria-selected={selected}
+                    aria-controls={`dashboard-panel-${tab}`}
+                    tabIndex={selected ? 0 : -1}
+                    onClick={() => selectTab(tab)}
+                    className={`flex items-center gap-2 pb-3 px-1 text-sm font-medium border-b-2 transition-colors ${
+                      selected
+                        ? 'border-primary text-foreground'
+                        : 'border-transparent text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    <Icon className={`w-4 h-4 ${tab === 'coming' ? '' : 'hidden sm:block'}`} aria-hidden="true" />
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
             <div className="ml-auto pb-1">
               <ThemeToggle />
             </div>
           </div>
 
+          <div role="tabpanel" id={`dashboard-panel-${activeTab}`} aria-labelledby={`dashboard-tab-${activeTab}`}>
           {activeTab === 'invoices' && (
             <>
               <div className="mb-8 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
@@ -226,8 +243,8 @@ const Index = () => {
 
               {invoices.length === 0 && !isLoading && (
                 <div className="mt-8 flex justify-center">
-                  <Button size="lg" onClick={() => navigate('/create', { viewTransition: true })} className="h-12 px-8">
-                    <Plus className="w-5 h-5 mr-2" />
+                  <Button size="lg" onClick={() => navigate('/create', { viewTransition: true })} className="h-12 px-8" data-testid="invoice-new-first">
+                    <Plus className="w-5 h-5 mr-2" aria-hidden="true" />
                     Create Your First Invoice
                   </Button>
                 </div>
@@ -318,10 +335,11 @@ const Index = () => {
                   </div>
                   
                   <div className="space-y-2">
-                    <Label className="text-xs text-muted-foreground">
+                    <Label htmlFor="defaultCurrency" className="text-xs text-muted-foreground">
                       Default Currency
                     </Label>
                     <CurrencySelector
+                      id="defaultCurrency"
                       value={localSettings.currency}
                       onChange={(value) => setLocalSettings(prev => ({ ...prev, currency: value }))}
                     />
@@ -343,8 +361,8 @@ const Index = () => {
                 </div>
 
                 <div className="pt-4">
-                  <Button onClick={handleSaveSettings}>
-                    <Save className="w-4 h-4 mr-2" />
+                  <Button onClick={handleSaveSettings} data-testid="settings-save">
+                    <Save className="w-4 h-4 mr-2" aria-hidden="true" />
                     Save Settings
                   </Button>
                 </div>
@@ -378,6 +396,7 @@ const Index = () => {
               </div>
             </>
           )}
+          </div>
         </div>
       </main>
     </div>

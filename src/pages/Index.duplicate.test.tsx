@@ -73,7 +73,7 @@ describe('dashboard "Duplicate"', () => {
       </TooltipProvider>,
     );
 
-    await user.click(screen.getByTitle('Duplicate Invoice'));
+    await user.click(screen.getByRole('button', { name: 'Duplicate INV-0001' }));
 
     expect(await screen.findByLabelText('Client Name / Company')).toHaveValue('Acme Corp');
     expect(screen.getByLabelText('Line item 1 description')).toHaveValue('Brand identity design');
