@@ -17,10 +17,11 @@
  * stays editable after its client is deleted.
  */
 import { requireCapacity } from './storageLimits';
-import type { ApiTemplate, InstantiateTemplateResponse, ListTemplatesResponse } from '../../shared/api';
+import type { ApiTemplate, InstantiateTemplateResponse, ListTemplatesResponse, TemplatePlaceholdersResponse, TemplatePreviewResponse } from '../../shared/api';
+import { calculateInvoiceTotals } from '../../shared/invoice-totals';
 import type { Actor } from '../../shared/types/invoice';
 import { invoiceFieldsFromTemplate } from '../../shared/types/template';
-import { placeholdersIn } from '../../shared/template-placeholders';
+import { placeholdersIn, TEMPLATE_PLACEHOLDERS } from '../../shared/template-placeholders';
 import { actorOf, hasScope, requireScope } from '../auth';
 import { createTemplateRepository, type StoredTemplateData, type TemplateRepository, type TemplateRow } from '../db/templateRepository';
 import { errors } from '../errors';
@@ -35,7 +36,7 @@ import {
 } from '../templateSchemas';
 import { clientRepo } from './clients';
 import { activityWrite, activityWriteIf, labelOf, templateChangedInput, templateCreatedInput } from './activity';
-import { createInvoice, nextInvoiceNumber, parseIfMatch, parseOrThrow, today, type RevisionPrecondition, type ServiceContext } from './invoices';
+import { createInvoice, newInvoiceData, nextInvoiceNumber, parseIfMatch, parseOrThrow, today, type RevisionPrecondition, type ServiceContext } from './invoices';
 import type { StoredClientData } from '../db/clientRepository';
 
 export { parseIfMatch };
@@ -172,7 +173,7 @@ export async function getTemplate(ctx: ServiceContext, rawId: string): Promise<A
 // ---------------------------------------------------------------------------
 
 /** POST /templates: server-generated id. */
-export async function createTemplate(ctx: ServiceContext, body: unknown): Promise<ApiTemplate> {
+export async function createTemplate(ctx: ServiceContext, body: unknown, origin: { fromInvoice?: { id: string; label: string | null } } = {}): Promise<ApiTemplate> {
   requireScope(ctx.principal, 'templates:write');
   const input = parseOrThrow(templateInputSchema, body);
   await checkClientRef(ctx, input.clientId, undefined);
@@ -184,10 +185,13 @@ export async function createTemplate(ctx: ServiceContext, body: unknown): Promis
     data: toStored(ctx, input),
     createdAt: null,
     actor: actorOf(ctx.principal),
-  }, activityWrite(ctx, templateCreatedInput(ctx, id, input.name)));
+  }, activityWrite(ctx, withFromInvoice(templateCreatedInput(ctx, id, input.name), origin.fromInvoice)));
   if (!row) throw errors.internal();
   return toApiTemplate(row);
 }
+
+const withFromInvoice = (input: ReturnType<typeof templateCreatedInput>, fromInvoice?: { id: string; label: string | null }) =>
+  fromInvoice && input.action === 'template.created' ? { ...input, changes: { ...input.changes, fromInvoice } } : input;
 
 async function raceOutcome(ctx: ServiceContext, id: string): Promise<never> {
   const now = await templateRepo(ctx).getTemplate(ctx.principal.workspaceId, id);
@@ -329,6 +333,47 @@ export async function deleteTemplate(ctx: ServiceContext, rawId: string, pre: { 
 export async function instantiateTemplate(ctx: ServiceContext, rawId: string, body: unknown): Promise<InstantiateTemplateResponse> {
   requireScope(ctx.principal, 'templates:read');
   requireScope(ctx.principal, 'invoices:write');
+  const built = await buildInstantiation(ctx, rawId, body, false);
+  // One activity entry: the invoice's `invoice.created`, saying which template it came from.
+  const invoice = await createInvoice(ctx, built.input, { fromTemplate: { id: built.template.id, label: built.template.name } });
+  return {
+    invoice,
+    template: { id: built.template.id, name: built.template.name, revision: built.template.revision },
+    placeholders: built.placeholders,
+    warnings: built.warnings,
+  };
+}
+
+/**
+ * POST /templates/:id/preview (MCP `preview_template`): the invoice
+ * instantiate would create now, with the same request fields and precedence,
+ * without saving anything (no activity entry). Needs templates:read only
+ * (plus clients:read when it bills a saved client); the invoice number is the
+ * next one only with invoices:read.
+ */
+export async function previewTemplate(ctx: ServiceContext, rawId: string, body: unknown): Promise<TemplatePreviewResponse> {
+  requireScope(ctx.principal, 'templates:read');
+  const built = await buildInstantiation(ctx, rawId, body, true);
+  const data = await newInvoiceData(ctx, built.input);
+  const { version: _v, ...rest } = data;
+  let invoiceNumber = data.invoiceNumber;
+  if (!invoiceNumber && hasScope(ctx.principal, 'invoices:read')) invoiceNumber = await nextInvoiceNumber(ctx);
+  return {
+    template: { id: built.template.id, name: built.template.name, revision: built.template.revision },
+    invoice: { ...rest, invoiceNumber, ...calculateInvoiceTotals(data) },
+    placeholders: { ...built.placeholders, available: TEMPLATE_PLACEHOLDERS.map((p) => ({ ...p })) },
+    warnings: built.warnings,
+  };
+}
+
+/** GET /templates/placeholders: the placeholder whitelist (resolved by shared/template-placeholders.ts). */
+export function listPlaceholders(ctx: ServiceContext): TemplatePlaceholdersResponse {
+  requireScope(ctx.principal, 'templates:read');
+  return { placeholders: TEMPLATE_PLACEHOLDERS.map((p) => ({ ...p })) };
+}
+
+/** The invoice input instantiate (or its preview) builds from a template and a request (precedence above). */
+async function buildInstantiation(ctx: ServiceContext, rawId: string, body: unknown, preview: boolean) {
   const req: InstantiateTemplateParsed = parseOrThrow(instantiateTemplateSchema, body ?? {});
   const template = toApiTemplate(await loadLiveTemplate(ctx, rawId));
   const warnings: string[] = [];
@@ -371,17 +416,9 @@ export async function instantiateTemplate(ctx: ServiceContext, rawId: string, bo
   const input: Record<string, unknown> = { ...application.fields, ...req, issueDate, invoiceNumber, clientId, templateId: template.id };
   if (!req.lineItems) input.lineItems = application.fields.lineItems;
   if ((input.lineItems as unknown[]).length === 0) {
-    throw errors.validation([{ path: 'lineItems', message: 'This template has no line items; pass lineItems' }]);
+    throw errors.validation([{ path: 'lineItems', message: preview ? 'This template has no line items yet; instantiating it needs lineItems' : 'This template has no line items; pass lineItems' }]);
   }
   // Undefined keys fall through to the client defaults and the workspace settings.
   for (const [k, v] of Object.entries(input)) if (v === undefined) delete input[k];
-
-  // One activity entry: the invoice's `invoice.created`, saying which template it came from.
-  const invoice = await createInvoice(ctx, input, { fromTemplate: { id: template.id, label: template.name } });
-  return {
-    invoice,
-    template: { id: template.id, name: template.name, revision: template.revision },
-    placeholders: { unknown: application.unknown, unresolved: application.unresolved },
-    warnings,
-  };
+  return { input, template, placeholders: { unknown: application.unknown, unresolved: application.unresolved }, warnings };
 }

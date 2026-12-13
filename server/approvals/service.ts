@@ -253,12 +253,17 @@ async function withPreview(ctx: ServiceContext, approval: ApprovalRequest): Prom
  * GET /approvals: the user sees every request in the workspace (pending ones
  * with a live preview); an agent only its own.
  */
-export async function listApprovals(ctx: ServiceContext, q: ReturnType<typeof parseListApprovalsQuery>): Promise<ListApprovalsResponse> {
+export async function listApprovals(
+  ctx: ServiceContext,
+  q: ReturnType<typeof parseListApprovalsQuery>,
+  /** MCP paging (list_my_approvals cursor): rows to skip; REST lists the newest `limit`. */
+  page: { offset?: number } = {},
+): Promise<ListApprovalsResponse> {
   const p = ctx.principal;
   if (p.type === 'agent' && q.agent_id && q.agent_id !== p.agentId) throw errors.forbidden('An agent can only list its own approval requests');
   const now = ctx.deps.clock().toISOString();
   const agentId = p.type === 'agent' ? p.agentId : q.agent_id;
-  const rows = await approvalRepo(ctx).list({ workspaceId: p.workspaceId, agentId, statuses: q.status, targetId: q.target_id, now, limit: q.limit ?? APPROVAL_LIMITS.listDefault });
+  const rows = await approvalRepo(ctx).list({ workspaceId: p.workspaceId, agentId, statuses: q.status, targetId: q.target_id, now, limit: q.limit ?? APPROVAL_LIMITS.listDefault, offset: page.offset });
   const approvals: ApprovalWithPreview[] = [];
   for (const row of rows) approvals.push(await withPreview(ctx, toApiApproval(ctx, row)));
   return { approvals, pendingCount: await approvalRepo(ctx).countPending(p.workspaceId, now, p.type === 'agent' ? p.agentId : undefined) };

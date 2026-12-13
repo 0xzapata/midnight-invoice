@@ -277,6 +277,22 @@ export async function listAgents(ctx: Ctx, principal: Principal): Promise<{ agen
 
 export async function revokeAgent(ctx: Ctx, principal: Principal, agentId: string): Promise<void> {
   requireUser(principal);
+  await revoke(ctx, principal, agentId, 'agent.revoked');
+}
+
+/**
+ * DELETE /agents/me (MCP `disconnect_me`): an agent revokes its own access
+ * (its API key or OAuth grant stops working at once). It can never revoke
+ * another agent. Recorded as `agent.disconnected` by the agent; its
+ * recurring schedules are paused as on any revocation.
+ */
+export async function disconnectSelf(ctx: Ctx, principal: Principal): Promise<{ disconnected: true; agentId: string }> {
+  if (principal.type !== 'agent') throw errors.forbidden('Only an agent can disconnect itself; the user revokes agents on the Agents page');
+  await revoke(ctx, principal, principal.agentId, 'agent.disconnected');
+  return { disconnected: true, agentId: principal.agentId };
+}
+
+async function revoke(ctx: Ctx, principal: Principal, agentId: string, action: 'agent.revoked' | 'agent.disconnected'): Promise<void> {
   if (agentId.length > 64) throw errors.notFound('Agent not found');
   const revokedAt = ctx.deps.clock().toISOString();
   const result = await ctx.repo.revokeAgent(
@@ -286,7 +302,7 @@ export async function revokeAgent(ctx: Ctx, principal: Principal, agentId: strin
     // Only when this call set revoked_at (repeating a revoke is a no-op and is not logged).
     activityWrite(
       { ...ctx, principal },
-      { action: 'agent.revoked', entity: { type: 'agent', id: agentId }, dedupe: { key: `revoked:${agentId}`, mode: 'ignore' } },
+      { action, entity: { type: 'agent', id: agentId }, dedupe: { key: `revoked:${agentId}`, mode: 'ignore' } },
       {
         labelSql: labelOf.agent(principal.workspaceId, agentId),
         when: { sql: 'changes() > 0 AND EXISTS (SELECT 1 FROM agents WHERE workspace_id = ? AND id = ? AND revoked_at = ?)', params: [principal.workspaceId, agentId, revokedAt] },

@@ -135,7 +135,7 @@ describe('activity log: every mutating path records exactly one entry', () => {
     await mcp.callTool({ name: 'update_invoice', arguments: { id: inv.id, dueDate: '2026-12-24' } });
     await mcp.callTool({ name: 'update_invoice', arguments: { id: inv.id, dueDate: '2026-12-24' } }); // unchanged: no entry
     await mcp.callTool({ name: 'set_invoice_status', arguments: { id: inv.id, status: 'sent' } });
-    await mcp.callTool({ name: 'get_invoice_pdf', arguments: { id: inv.id } });
+    await mcp.callTool({ name: 'get_invoice_pdf', arguments: { id: inv.id, embed: true } });
     const cl = parse(await mcp.callTool({ name: 'create_client', arguments: { name: 'Globex', notes: SECRET_NOTE } })).client;
     await mcp.callTool({ name: 'update_client', arguments: { id: cl.id, email: 'ap@globex.example' } });
     await mcp.callTool({ name: 'update_client', arguments: { id: cl.id, archivedAt: '2026-11-17T10:00:00Z' } });
@@ -281,7 +281,7 @@ describe('activity log: contents never include bodies or secrets', () => {
     await client.patch(`/api/v1/clients/${c.id}`, { notes: `${SECRET_NOTE}?` }, agent.api_key);
     const mcp = await mcpClient(app, agent.api_key);
     await mcp.callTool({ name: 'update_invoice', arguments: { id: inv.id, paymentDetails: `${SECRET_IBAN}?` } });
-    await mcp.callTool({ name: 'get_invoice_pdf', arguments: { id: inv.id } });
+    await mcp.callTool({ name: 'get_invoice_pdf', arguments: { id: inv.id, embed: true } });
     await mcp.close();
     // Templates: line text and notes never reach the log (names are labels, like client names).
     const t = (await client.post('/api/v1/templates', { name: 'Retainer', notes: SECRET_NOTE, paymentDetails: SECRET_IBAN, lineItems: [{ description: SECRET_LINE, quantity: 1, price: 987654 }] }, ws.token)).json.template;

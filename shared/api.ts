@@ -120,11 +120,27 @@ export type ApiErrorCode =
   // Approval requests (agent requests, user approves): this agent has too many open requests (HTTP 429)
   | 'approval_limit_reached';
 
+/**
+ * Header (REST) / `idempotencyKey` argument (MCP) that makes create requests
+ * safe to retry: a replay within 24 h returns the original result; the same
+ * key with a different request → 409 idempotency_conflict. Keys starting
+ * with `internal:` are reserved for the server.
+ */
+export const IDEMPOTENCY = { header: 'Idempotency-Key', ttlHours: 24, maxKeyLength: 255, reservedPrefix: 'internal:' } as const;
+
 export interface ApiErrorBody {
   error: {
     code: ApiErrorCode;
     message: string;
     details?: unknown;
+    /** What the agent should do now, in one sentence (server/errorHints.ts). */
+    next?: string;
+    /** App page where the user sees or must act on this (absolute URL). */
+    appUrl?: string;
+    /** Seconds to wait before retrying (rate limits, maintenance, in-progress requests). */
+    retryAfter?: number;
+    /** `insufficient_scope`: the scopes this request needs; the user must re-authorise the agent with them. */
+    requiredScopes?: string[];
   };
 }
 
@@ -237,7 +253,7 @@ export interface ListAgentsResponse {
   agents: AgentSummary[];
 }
 
-/** GET /api/v1/agents/me */
+/** GET /api/v1/agents/me (API keys; MCP `get_my_access` returns the same for every credential) */
 export interface AgentMeResponse {
   agent: {
     id: string;
@@ -247,6 +263,51 @@ export interface AgentMeResponse {
     workspace_id: string;
     createdAt: string;
   };
+  /** What this credential may do and what it may not (same as MCP `get_my_access`). */
+  access: AgentAccess;
+}
+
+/** Who the caller is, what it may do, what it lacks and the limits it is subject to (MCP `get_my_access`, GET /agents/me). */
+export interface AgentAccess {
+  principal: 'agent' | 'user';
+  /** How the agent connected: an API key (device flow) or OAuth (MCP clients); null for the workspace token. */
+  connection: 'api_key' | 'oauth' | null;
+  agent: { id: string; name: string; description: string | null; createdAt: string } | null;
+  workspaceId: string;
+  scopes: { scope: Scope; description: string }[];
+  /** Scopes this credential does not have: the user must re-authorise the agent to add one (never granted silently). */
+  missingScopes: { scope: Scope; description: string }[];
+  /** MCP only: tools hidden from tools/list because a scope is missing. */
+  lockedTools?: { name: string; requiredScopes: Scope[] }[];
+  /** True on POST /api/mcp/readonly: only read tools are offered, whatever the grant. */
+  readOnly?: boolean;
+  email: {
+    /** Whether this server can send email at all. */
+    configured: boolean;
+    /** Whether this credential may send (invoices:send) and the workspace is allowed to. */
+    canSend: boolean;
+    /** Caps that apply to this credential's sends (recipients, to + cc, per window). */
+    limits: { perInvoiceCooldownMinutes: number; workspaceHourly: number; workspaceDaily: number; agentHourly: number | null; agentDaily: number | null };
+    /** Recipients this agent already sent to in the current hour / UTC day (null for the workspace token). */
+    used: { agentHour: number; agentDay: number } | null;
+  };
+  /** Actions that need the user's approval whatever the scopes (they answer `pending_approval`). */
+  userDecisions: string;
+  /** App pages to give the user. */
+  links: { app: string; agents: string; activity: string; settings: string; approvals: string; mcp: string; mcpReadOnly: string; openapi: string };
+}
+
+/** GET /api/v1/agents/me/reviews (MCP `list_pending_reviews`): this agent's invoices waiting for the user's review. Read-only; approving stays in the app. */
+export interface PendingReviewsResponse {
+  invoices: {
+    id: string;
+    invoiceNumber: string;
+    /** Names only (fromName, fromEmail, paymentDetails); never values. */
+    fields: ('fromName' | 'fromEmail' | 'paymentDetails')[];
+    appUrl?: string;
+  }[];
+  /** Where the user reviews; recipient addresses are not reported here (a send to one the user never entered answers recipient_not_allowed). */
+  note: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -289,6 +350,134 @@ export interface MarkPaidRequest {
 export interface MarkSentRequest {
   /** Date sent, YYYY-MM-DD. Defaults to the existing sentAt, else today (UTC). */
   sentAt?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Agent-facing views (MCP results, GET /search)
+// ---------------------------------------------------------------------------
+
+/** Compact invoice for lists and search (`detail: "full"` returns whole invoices). */
+export interface InvoiceBrief {
+  id: string;
+  invoiceNumber: string;
+  invoiceName: string | null;
+  /** Bill To name (toName). */
+  client: string;
+  clientId: string | null;
+  status: InvoiceStatus;
+  isOverdue: boolean;
+  daysOverdue: number;
+  total: number;
+  currency: string;
+  issueDate: string;
+  dueDate: string | null;
+  updatedAt: string;
+  deletedAt?: string;
+  /** Page of the invoice in the web app. */
+  appUrl?: string;
+}
+
+export interface ClientBrief {
+  id: string;
+  name: string;
+  email: string;
+  archivedAt: string | null;
+  defaultCurrency: string | null;
+  paymentTermsDays: number | null;
+  invoiceCount?: number;
+  updatedAt: string;
+  deletedAt?: string;
+  appUrl?: string;
+}
+
+export interface TemplateBrief {
+  id: string;
+  name: string;
+  description: string;
+  clientId: string | null;
+  currency: string | null;
+  lineItemCount: number;
+  archivedAt: string | null;
+  updatedAt: string;
+  deletedAt?: string;
+  appUrl?: string;
+}
+
+export interface RecurringBrief {
+  id: string;
+  name: string;
+  status: RecurringSchedule['status'];
+  summary: string;
+  frequency: RecurringFrequency;
+  nextRunDate: string | null;
+  templateId: string;
+  clientId: string | null;
+  autoAction: RecurringAutoAction;
+  runCount: number;
+  lastError: { code: string; message: string } | null;
+  updatedAt: string;
+  appUrl?: string;
+}
+
+export type SearchResultType = 'invoice' | 'client' | 'template';
+export type SearchSort = 'relevance' | 'issue_date' | '-issue_date' | 'due_date' | '-due_date' | 'total' | '-total' | 'updated' | '-updated';
+
+/** One hit of GET /api/v1/search (MCP `search`): ranked, compact, with an app link. */
+export type SearchResult =
+  | ({ type: 'invoice'; score: number; matched: string[] } & InvoiceBrief)
+  | ({ type: 'client'; score: number; matched: string[] } & ClientBrief)
+  | ({ type: 'template'; score: number; matched: string[] } & TemplateBrief);
+
+export interface SearchResponse {
+  results: SearchResult[];
+  /** Pass as `cursor` for the next page; null on the last page. */
+  nextCursor: string | null;
+  /** True when more results exist than this page holds. */
+  truncated: boolean;
+  /** Types that were asked for (or implied) but not searched because a read scope is missing. */
+  skipped: { type: SearchResultType; requiredScope: Scope }[];
+}
+
+/** GET /api/v1/currencies */
+export interface ListCurrenciesResponse {
+  currencies: { code: string; name: string; symbol: string }[];
+}
+
+/** POST /api/v1/templates/:id/preview: what instantiating the template would create, without saving anything. */
+export interface TemplatePreviewResponse {
+  template: { id: string; name: string; revision: number };
+  /** The invoice as it would be created now (invoiceNumber: the one it would get now). */
+  invoice: Omit<InvoiceInput, 'lineItems'> & { lineItems: { id: string; description: string; quantity: number; price: number }[]; subtotal: number; taxAmount: number; total: number };
+  placeholders: { unknown: string[]; unresolved: string[]; available: { name: string; description: string; example: string }[] };
+  warnings: string[];
+}
+
+/** GET /api/v1/templates/placeholders */
+export interface TemplatePlaceholdersResponse {
+  placeholders: { name: string; description: string; example: string }[];
+}
+
+/** POST /api/v1/recurring/preview: an unsaved schedule's upcoming dates and first invoice. */
+export interface RecurringDraftPreviewResponse {
+  schedule: { summary: string; status: 'active' | 'ended'; nextRunDate: string | null };
+  upcoming: string[];
+  nextInvoice: RecurringPreviewResponse['nextInvoice'];
+  placeholders: { unknown: string[]; unresolved: string[] };
+  warnings: string[];
+  problem: { code: string; message: string } | null;
+}
+
+/** POST /api/v1/clients/import-from-invoices */
+export interface ImportClientsResponse {
+  /** Clients created (empty with dry_run). */
+  clients: ApiClientRecord[];
+  /** The Bill To parties imported (or, with dry_run, that would be imported). */
+  candidates: { name: string; email: string; address: string }[];
+  /** Distinct Bill To parties that already match a saved client (same normalised name + email). */
+  skippedExisting: number;
+  dryRun: boolean;
+  /** More distinct parties exist than one call imports (call again). */
+  truncated: boolean;
 }
 
 /** GET /api/v1/invoices */

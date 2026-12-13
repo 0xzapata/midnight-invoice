@@ -12,6 +12,7 @@ import { oauthOpenApiPaths, oauthOpenApiSchemas } from './openapiOAuth';
 import { emailOpenApiPaths, emailOpenApiSchemas } from './openapiEmail';
 import { activityOpenApiPaths, activityOpenApiSchemas } from './openapiActivity';
 import { recurringOpenApiPaths, recurringOpenApiSchemas } from './recurring/openapi';
+import { agentOpenApiPaths, agentOpenApiSchemas, withIdempotentCreates } from './openapiAgent';
 import { approvalOpenApiPaths, approvalOpenApiSchemas, settingsWriteDocs } from './approvals/openapi';
 import { DEFAULT_INVOICE_THEME, INVOICE_THEMES } from '@/components/invoice/invoiceTheme';
 import { APP_VERSION } from '../shared/version';
@@ -187,7 +188,15 @@ export function buildOpenApiDocument(baseUrl: string) {
             error: {
               type: 'object',
               required: ['code', 'message'],
-              properties: { code: str(), message: str(), details: {} },
+              properties: {
+                code: str(),
+                message: str(),
+                details: {},
+                next: str({ description: 'What to do now, in one sentence' }),
+                appUrl: str({ format: 'uri', description: 'App page where the user sees or must act on this' }),
+                retryAfter: { type: 'integer', description: 'Seconds to wait before retrying' },
+                requiredScopes: { type: 'array', items: scopeSchema, description: 'insufficient_scope: the scopes the request needs (the user must re-authorise the agent)' },
+              },
             },
           },
         },
@@ -199,6 +208,7 @@ export function buildOpenApiDocument(baseUrl: string) {
         ...emailOpenApiSchemas,
         ...activityOpenApiSchemas,
         ...recurringOpenApiSchemas,
+        ...agentOpenApiSchemas,
         ...approvalOpenApiSchemas,
         Workspace: { type: 'object', required: ['id', 'createdAt'], properties: { id: str(), createdAt: str({ format: 'date-time' }) } },
         LineItem: {
@@ -311,7 +321,7 @@ export function buildOpenApiDocument(baseUrl: string) {
         },
       },
     },
-    paths: {
+    paths: withIdempotentCreates({
       '/health': { get: { summary: 'Health check', security: [], responses: { 200: ok('OK', { type: 'object', properties: { status: { const: 'ok' }, time: str() } }) } } },
       '/openapi.json': { get: { summary: 'This document', security: [], responses: { 200: { description: 'OpenAPI 3.1 document' } } } },
       ...clientOpenApiPaths,
@@ -319,6 +329,7 @@ export function buildOpenApiDocument(baseUrl: string) {
       ...oauthOpenApiPaths,
       ...activityOpenApiPaths,
       ...recurringOpenApiPaths,
+      ...agentOpenApiPaths,
       ...approvalOpenApiPaths,
       '/workspaces': {
         post: {
@@ -421,9 +432,6 @@ export function buildOpenApiDocument(baseUrl: string) {
           responses: { 200: ok('Agents', { type: 'object', properties: { agents: { type: 'array', items: ref('AgentSummary') } } }), 401: E[401], 403: E[403] },
         },
       },
-      '/agents/me': {
-        get: { summary: "The calling agent's identity and scopes", ...agentOnly, responses: { 200: ok('Agent', { type: 'object' }), 401: E[401], 403: E[403] } },
-      },
       '/agents/{id}': {
         delete: {
           summary: 'Revoke an agent (immediate)',
@@ -445,6 +453,7 @@ export function buildOpenApiDocument(baseUrl: string) {
             { name: 'include_deleted', in: 'query', schema: { type: 'string', enum: ['true', 'false'] } },
             { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: LIMITS.listMax, default: LIMITS.listMax } },
             ...statusFilterParams,
+            { name: 'invoice_number', in: 'query', description: 'Only invoices with exactly this number (case-insensitive)', schema: str({ maxLength: LIMITS.invoiceNumber }) },
           ],
           responses: {
             200: ok('Invoices', {
@@ -537,7 +546,7 @@ export function buildOpenApiDocument(baseUrl: string) {
           responses: { 200: ok('Saved', { type: 'object', properties: { settings: ref('Settings'), updatedAt: str() } }), 202: settingsWriteDocs.pending202, 400: E[400], 401: E[401], 403: E[403] },
         }),
       },
-    },
+    }, ['/invoices', '/clients', '/templates', '/templates/{id}/instantiate', '/recurring']),
     'x-mcp': {
       endpoint: `${baseUrl}/api/mcp`,
       transport: 'streamable-http (stateless, JSON responses)',

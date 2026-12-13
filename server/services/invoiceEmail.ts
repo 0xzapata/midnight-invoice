@@ -41,6 +41,7 @@ import { sha256Hex } from '../crypto';
 import { createEmailRepository, SENDER_FIELDS, type CounterReservation, type EmailMessageRow, type SenderField } from '../db/emailRepository';
 import { emailPublicConfig, loadEmailConfig, type EmailLimits } from '../email/config';
 import { EmailProviderError } from '../email/sender';
+import { APP_PATHS } from '../../shared/appLinks';
 import { ApiError, errors } from '../errors';
 import { pdfFilename, renderInvoicePdf } from '../pdf/render';
 import { zodDetails } from '../schemas';
@@ -177,7 +178,7 @@ async function requireUnattendedSenderReview(
     'invoice_needs_review',
     `The invoice’s ${differing.join(', ')} ${differing.length === 1 ? 'differs' : 'differ'} from your default settings and ${differing.length === 1 ? 'was' : 'were'} not entered or approved by you (the template was changed by an agent). Review the invoice in the app (“Looks right — approve”), or send it yourself.`,
     { fields: differing },
-  );
+  ).withHint({ appPath: APP_PATHS.invoice(invoice.id) });
 }
 const invalidAddress = (path: string, value: string) =>
   errors.validation([{ path, message: `"${value.slice(0, 80)}" is not a deliverable email address` }], 'Invalid recipient');
@@ -334,7 +335,7 @@ async function resolveRecipients(
         error: recipientNotAllowed(
           'This client email was not entered by the user. Ask the user to confirm it in the app (save the client or edit the invoice), or to send this invoice themselves.',
           { reason: 'address_not_confirmed_by_user', next: NEXT_HINT },
-        ),
+        ).withHint({ appPath: APP_PATHS.invoice(invoice.id) }),
       });
     }
   }

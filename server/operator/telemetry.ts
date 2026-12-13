@@ -202,7 +202,8 @@ export function groupOf(metric: string): { service: string; group: string; name:
   else if (path.startsWith('/invoices')) group = 'Invoices';
   else if (path.startsWith('/workspace')) group = 'Workspaces';
   else if (path.startsWith('/settings')) group = 'Settings';
-  else if (path === '/health' || path === '/openapi.json') group = 'Meta';
+  else if (path === '/search') group = 'Search';
+  else if (path === '/health' || path === '/openapi.json' || path === '/currencies') group = 'Meta';
   else if (path.startsWith('/api/oauth/') || path.startsWith('/oauth/')) group = 'OAuth';
   return { service, group, name };
 }

@@ -59,6 +59,8 @@ describe('workspace deletion', () => {
     const tpl = (await client.post('/api/v1/templates', { name: 'Retainer', clientId: c.id, lineItems: [{ description: 'Retainer', quantity: 1, price: 100 }] }, t)).json.template;
     // A user-written toEmail fills email_confirmed_recipients (trigger).
     expect((await client.post('/api/v1/invoices', sampleInvoice({ toEmail: 'billing@acme-client.io' }), t)).status).toBe(201);
+    // An idempotent create fills idempotency_keys (migration 0014).
+    expect((await client.post('/api/v1/invoices', sampleInvoice(), t, { 'idempotency-key': 'seed-1' })).status).toBe(201);
     // agent_registrations + agents; an agent-written invoice fills invoice_sender_review (trigger).
     const agent = await connectAgent(client, t, ['invoices:read', 'invoices:write']);
     expect((await client.post('/api/v1/invoices', sampleInvoice({ fromName: 'Agent wrote this' }), agent.api_key)).status).toBe(201);

@@ -1,8 +1,9 @@
 /**
- * App links for the user (minimal local helper; feat/agent-core adds the
- * general app-link helpers — unify on merge). The base URL is the request's
- * public origin (ServiceContext.appUrl) or the configured APP_URL.
+ * App links for approval requests, built with the one app-link helper
+ * (server/appLinks.ts, paths in shared/appLinks.ts). The base URL is the
+ * request's public origin (ServiceContext.appUrl) or the configured APP_URL.
  */
+import { APP_PATHS, appUrl } from '../appLinks';
 import type { ServiceContext } from '../services/invoices';
 
 export function appBase(ctx: Pick<ServiceContext, 'appUrl' | 'deps'>): string {
@@ -10,4 +11,5 @@ export function appBase(ctx: Pick<ServiceContext, 'appUrl' | 'deps'>): string {
 }
 
 /** `/approvals?id=<id>` in the app: where the user reviews one request. */
-export const approvalUrl = (ctx: Pick<ServiceContext, 'appUrl' | 'deps'>, id: string) => `${appBase(ctx)}/approvals?id=${encodeURIComponent(id)}`;
+export const approvalUrl = (ctx: Pick<ServiceContext, 'appUrl' | 'deps'>, id: string): string =>
+  appUrl(appBase(ctx), APP_PATHS.approval(id)) ?? APP_PATHS.approval(id);

@@ -201,6 +201,8 @@ export const listInvoicesQuerySchema = z.object({
   client: z.string().trim().min(1).max(LIMITS.shortText).optional(),
   client_id: clientIdRef.unwrap().optional(),
   recurring_id: recurringIdRef.unwrap().optional(),
+  /** Exact invoice number (case-insensitive), e.g. INV-0042. */
+  invoice_number: z.string().trim().min(1).max(LIMITS.invoiceNumber).optional(),
 });
 
 export const summaryQuerySchema = z.object({

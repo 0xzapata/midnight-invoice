@@ -141,3 +141,12 @@ export const sampleInvoice = (overrides: Record<string, unknown> = {}) => ({
   lineItems: [{ description: 'Design work', quantity: 2, price: 150 }],
   ...overrides,
 });
+
+/** MCP tools every agent gets whatever its scopes (search filters by scope itself; access/currency tools need none). */
+export const ALWAYS_TOOLS = ['cancel_approval', 'disconnect_me', 'get_approval', 'get_my_access', 'list_currencies', 'list_my_approvals', 'request_approval', 'search'];
+/** Tool names minus ALWAYS_TOOLS, sorted (for "exactly the tools these scopes allow" assertions). */
+export const scopedToolNames = (tools: { name: string }[] | string[]) =>
+  tools
+    .map((t) => (typeof t === 'string' ? t : t.name))
+    .filter((n) => !ALWAYS_TOOLS.includes(n))
+    .sort();

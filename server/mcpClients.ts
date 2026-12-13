@@ -1,23 +1,19 @@
 /**
  * MCP tools for saved clients, registered by server/mcp.ts through its
- * scope-gated `tool` helper (hidden unless the credential has the scope).
+ * scope-gated `tool` helper (server/mcpTool.ts).
  */
-import type { CallToolResult, ScopeChallengeHandler } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import type { Scope } from '../shared/api';
 import { CLIENT_LIMITS } from '../shared/types/client';
+import { clientBrief } from './agentViews';
 import { clientInputSchema, clientPatchSchema } from './clientSchemas';
-import { LIMITS } from './schemas';
+import { AGENT_PAGE } from './cursor';
+import { detailArg, IDEMPOTENCY_KEY_DOC, json, keysetFrom, keysetNext, pageArgs, type ToolRegistrar } from './mcpTool';
+import { importClientsFromInvoices } from './services/agentCore';
 import * as clients from './services/clients';
+import { parseIdempotencyKey, withIdempotency } from './services/idempotency';
 import type { ServiceContext } from './services/invoices';
 
-export type ToolRegistrar = <S extends z.ZodObject>(
-  name: string,
-  /** null: listed for every credential (the approval tools check who may call them themselves). */
-  scope: Scope | null,
-  config: { title: string; description: string; inputSchema: S; annotations: Record<string, boolean>; scopeChallenge?: ScopeChallengeHandler },
-  run: (args: z.infer<S>) => Promise<CallToolResult>,
-) => void;
+export type { ToolRegistrar } from './mcpTool';
 
 const CLIENT_FIELD_DOCS: Record<string, string> = {
   name: 'Client name or company, as printed on invoices.',
@@ -36,10 +32,6 @@ function describe<T extends z.ZodRawShape>(shape: T): T {
   ) as T;
 }
 
-function json(value: unknown): CallToolResult {
-  return { content: [{ type: 'text', text: JSON.stringify(value, null, 2) }], structuredContent: value as Record<string, unknown> };
-}
-
 const idInput = z.object({ id: z.string().describe('Client id (UUID).') });
 
 export function registerClientTools(tool: ToolRegistrar, ctx: ServiceContext): void {
@@ -49,16 +41,24 @@ export function registerClientTools(tool: ToolRegistrar, ctx: ServiceContext): v
     {
       title: 'List clients',
       description:
-        'List saved clients, optionally searching by name or email (case-insensitive substring). Use this to find a client before creating an invoice for it; archived clients are included with archivedAt set.',
+        'List saved clients (compact: id, name, email, defaults, invoiceCount, appUrl), optionally searching by name or email (case-insensitive substring). ' +
+        'Use this (or search) to find a client before creating an invoice for it; archived clients are included with archivedAt set. Pages: pass nextCursor back as cursor.',
       inputSchema: z.object({
         query: z.string().max(CLIENT_LIMITS.name).optional().describe('Search text matched against client name and email, e.g. "globex".'),
-        limit: z.number().int().min(1).max(LIMITS.listMax).optional().describe(`Max results (default ${LIMITS.listMax}).`),
+        ...pageArgs,
+        ...detailArg,
       }),
       annotations: { readOnlyHint: true },
     },
-    async ({ query, limit }) => {
-      const res = await clients.listClients(ctx, { q: query, limit });
-      return json({ clients: res.clients, hasMore: res.hasMore });
+    async ({ query, limit, cursor, detail }) => {
+      const res = await clients.listClients(ctx, { q: query, limit: limit ?? AGENT_PAGE.default, ...keysetFrom(cursor, 'clients') });
+      const nextCursor = keysetNext('clients', res.next);
+      return json({
+        clients: detail === 'full' ? res.clients : res.clients.map((c) => clientBrief(c, ctx.appUrl)),
+        nextCursor,
+        truncated: res.hasMore,
+        hasMore: res.hasMore,
+      });
     },
   );
 
@@ -74,11 +74,20 @@ export function registerClientTools(tool: ToolRegistrar, ctx: ServiceContext): v
     'clients:write',
     {
       title: 'Create client',
-      description: 'Save a new client. Only name is required. Check list_clients first so you do not create a duplicate.',
-      inputSchema: z.object(describe(clientInputSchema.omit({ createdAt: true, id: true }).shape)),
+      description: 'Save a new client. Only name is required. Check list_clients or search first so you do not create a duplicate.',
+      inputSchema: z.object({
+        ...describe(clientInputSchema.omit({ createdAt: true, id: true }).shape),
+        idempotencyKey: z.string().min(1).max(255).optional().describe(IDEMPOTENCY_KEY_DOC),
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
-    async (args) => json({ client: await clients.createClient(ctx, args) }),
+    async ({ idempotencyKey, ...args }) => {
+      const r = await withIdempotency(ctx, { endpoint: 'mcp:create_client', key: parseIdempotencyKey(idempotencyKey), request: args }, async () => ({
+        status: 201,
+        body: { client: await clients.createClient(ctx, args) },
+      }));
+      return json(r.replayed ? { ...r.body, replayed: true } : r.body);
+    },
   );
 
   tool(
@@ -112,5 +121,23 @@ export function registerClientTools(tool: ToolRegistrar, ctx: ServiceContext): v
       await clients.deleteClient(ctx, id, {});
       return json({ deleted: true, id });
     },
+  );
+
+  tool(
+    'import_clients_from_invoices',
+    'clients:write',
+    {
+      title: 'Import clients from invoices',
+      description:
+        'Save the distinct Bill To parties of existing invoices as clients (like the app’s “Import from invoices”): de-duplicated by name + email, skipping ones that already match a saved client; invoices are not changed. ' +
+        'Run with dry_run true first and show the user the candidates. At most 50 per call (truncated = call again). Also requires invoices:read.',
+      inputSchema: z.object({
+        dry_run: z.boolean().optional().describe('Only report what would be imported (default false).'),
+        limit: z.number().int().min(1).max(50).optional().describe('Most clients to create in this call (default 50).'),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+      also: ['invoices:read'],
+    },
+    async (args) => json(await importClientsFromInvoices(ctx, args)),
   );
 }

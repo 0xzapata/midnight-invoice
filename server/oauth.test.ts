@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { api, BASE, buildApp, connectAgent, countingLimiter, createWorkspace, sampleInvoice, startD1, TestClock } from './test/helpers';
+import { api, BASE, buildApp, connectAgent, countingLimiter, createWorkspace, sampleInvoice, scopedToolNames, startD1, TestClock } from './test/helpers';
 import { authorize, authorizeUrl, connectOAuth, REDIRECT, registerClient, requestIdOf, RESOURCE, tokenRequest, VERIFIER } from './test/oauth';
 import { s256 } from './oauth/pkce';
 import { SCOPES } from '../shared/api';
@@ -238,20 +238,17 @@ describe('authorization code flow with PKCE', () => {
     expect(tokens.refresh_token).toMatch(/^mi_rt_[A-Za-z0-9_-]{43}$/);
 
     // Same tool visibility rules as for API keys.
-    // Plus the approval tools (every credential) and preview_invoice_email (invoices:read).
-    expect(await toolNames(app, tokens.access_token as string)).toEqual([
-      'cancel_approval',
-      'get_approval',
+    expect(scopedToolNames(await toolNames(app, tokens.access_token as string))).toEqual([
       'get_client',
       'get_invoice',
       'get_invoice_pdf',
       'get_invoice_summary',
       'get_next_invoice_number',
       'list_clients',
+      'list_invoice_emails',
       'list_invoices',
-      'list_my_approvals',
+      'list_pending_reviews',
       'preview_invoice_email',
-      'request_approval',
     ]);
 
     const agents = await client.get('/api/v1/agents', ws.token);

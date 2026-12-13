@@ -108,7 +108,7 @@ export function createApprovalRepository(db: D1Database) {
       return db.prepare('SELECT * FROM approval_requests WHERE workspace_id = ? AND id = ?').bind(workspaceId, id).first<ApprovalRow>();
     },
 
-    async list(q: { workspaceId: string; agentId?: string; statuses?: ApprovalStatus[]; targetId?: string; now: string; limit: number }): Promise<ApprovalRow[]> {
+    async list(q: { workspaceId: string; agentId?: string; statuses?: ApprovalStatus[]; targetId?: string; now: string; limit: number; offset?: number }): Promise<ApprovalRow[]> {
       const where = ['workspace_id = ?'];
       const params: unknown[] = [q.workspaceId];
       if (q.agentId) {
@@ -138,8 +138,8 @@ export function createApprovalRepository(db: D1Database) {
         where.push(`(${parts.join(' OR ')})`);
       }
       const { results } = await db
-        .prepare(`SELECT * FROM approval_requests WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT ?`)
-        .bind(...params, q.limit)
+        .prepare(`SELECT * FROM approval_requests WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`)
+        .bind(...params, q.limit, q.offset ?? 0)
         .all<ApprovalRow>();
       return results;
     },

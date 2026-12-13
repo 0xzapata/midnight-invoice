@@ -3,19 +3,18 @@
  * scope-gated `tool` helper (hidden unless the credential has the scope; the
  * extra scopes a write needs are checked by the service).
  */
-import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { RECURRING_LIMITS } from '../../shared/recurring';
-import type { ToolRegistrar } from '../mcpClients';
+import { recurringBrief } from '../agentViews';
+import { AGENT_PAGE, decodeCursor, encodeCursor, queryFingerprint } from '../cursor';
+import { errors } from '../errors';
+import { detailArg, IDEMPOTENCY_KEY_DOC, json, pageArgs, type ToolRegistrar } from '../mcpTool';
+import { parseIdempotencyKey, withIdempotency } from '../services/idempotency';
 import { requestApprovalArg } from '../approvals/mcp';
 import { isoDate } from '../schemas';
 import type { ServiceContext } from '../services/invoices';
 import { RECURRING_FIELDS } from './schemas';
 import * as recurring from './service';
-
-function json(value: unknown): CallToolResult {
-  return { content: [{ type: 'text', text: JSON.stringify(value, null, 2) }], structuredContent: value as Record<string, unknown> };
-}
 
 const CONFIRM =
   'Before calling, confirm with the user in plain words: the cadence (e.g. "every month on the 1st"), the start date, the time zone the dates are counted in, ' +
@@ -69,10 +68,27 @@ export function registerRecurringTools(tool: ToolRegistrar, ctx: ServiceContext)
       inputSchema: z.object({
         status: z.array(z.enum(['active', 'paused', 'ended'])).min(1).optional().describe('Only schedules with these statuses.'),
         template_id: RECURRING_FIELDS.templateId.optional().describe('Only schedules using this template.'),
+        ...pageArgs,
+        ...detailArg,
       }),
       annotations: { readOnlyHint: true },
     },
-    async ({ status, template_id }) => json(await recurring.listRecurring(ctx, { status, templateId: template_id })),
+    async ({ status, template_id, limit, cursor, detail }) => {
+      const res = await recurring.listRecurring(ctx, { status, templateId: template_id });
+      const fingerprint = queryFingerprint({ status: status ?? null, template_id: template_id ?? null });
+      const at = cursor ? decodeCursor(cursor, 'recurring', 'offset') : null;
+      if (at && at.q !== fingerprint) throw errors.badRequest('This cursor belongs to a different listing: repeat the same filters, or start without a cursor');
+      const offset = at?.o ?? 0;
+      const size = limit ?? AGENT_PAGE.default;
+      const page = res.recurring.slice(offset, offset + size);
+      const more = res.recurring.length > offset + size;
+      return json({
+        recurring: detail === 'full' ? page : page.map((r) => recurringBrief(r, ctx.appUrl)),
+        email: res.email,
+        nextCursor: more ? encodeCursor({ k: 'offset', l: 'recurring', o: offset + size, q: fingerprint }) : null,
+        truncated: more,
+      });
+    },
   );
 
   tool(
@@ -89,11 +105,24 @@ export function registerRecurringTools(tool: ToolRegistrar, ctx: ServiceContext)
       title: 'Preview recurring schedule',
       description:
         'Show the next run dates of a schedule and its next invoice as it would be generated (placeholders resolved for that run date, totals computed), plus any problem that would stop it. ' +
-        'Use it to show the user what will happen. Also requires templates:read.',
-      inputSchema: idInput.extend({ count: z.number().int().min(1).max(RECURRING_LIMITS.previewMax).optional().describe('How many upcoming dates (default 6).') }),
+        'Pass id for a saved schedule, or schedule (the create_recurring fields) to preview one before saving it — do that and show the user the dates before create_recurring. Also requires templates:read.',
+      inputSchema: z.object({
+        id: z.string().optional().describe('Recurring schedule id (UUID, from list_recurring). Omit and pass schedule instead to preview an unsaved one.'),
+        schedule: z
+          .object(createShape)
+          .partial({ name: true })
+          .optional()
+          .describe('An unsaved schedule (same fields as create_recurring; name optional). Nothing is stored.'),
+        count: z.number().int().min(1).max(RECURRING_LIMITS.previewMax).optional().describe('How many upcoming dates (default 6).'),
+      }),
       annotations: { readOnlyHint: true },
     },
-    async ({ id, count }) => json(await recurring.previewRecurring(ctx, id, count ?? 6)),
+    async ({ id, schedule, count }) => {
+      if (id && schedule) throw errors.badRequest('Pass either id (a saved schedule) or schedule (an unsaved one), not both');
+      if (id) return json(await recurring.previewRecurring(ctx, id, count ?? 6));
+      if (!schedule) throw errors.badRequest('Pass id (a saved schedule) or schedule (an unsaved one)');
+      return json(await recurring.previewRecurringDraft(ctx, schedule, count ?? 6));
+    },
   );
 
   tool(
@@ -105,10 +134,16 @@ export function registerRecurringTools(tool: ToolRegistrar, ctx: ServiceContext)
         `Set up a schedule that generates an invoice from a template automatically every period (as drafts unless autoAction is "mark_sent"). ${CONFIRM} ` +
         'Find the template with list_templates (and the client with list_clients). Then show the user the result’s summary and nextRunDate, or preview_recurring. ' +
         'Also requires invoices:write and templates:read (plus clients:read with clientId).',
-      inputSchema: z.object({ ...createShape, request_approval: requestApprovalArg }),
+      inputSchema: z.object({ ...createShape, idempotencyKey: z.string().min(1).max(255).optional().describe(IDEMPOTENCY_KEY_DOC), request_approval: requestApprovalArg }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
-    async ({ request_approval: _ask, ...args }) => json({ recurring: await recurring.createRecurring(ctx, args) }),
+    async ({ idempotencyKey, request_approval: _ask, ...args }) => {
+      const r = await withIdempotency(ctx, { endpoint: 'mcp:create_recurring', key: parseIdempotencyKey(idempotencyKey), request: args }, async () => ({
+        status: 201,
+        body: { recurring: await recurring.createRecurring(ctx, args) },
+      }));
+      return json(r.replayed ? { ...r.body, replayed: true } : r.body);
+    },
   );
 
   tool(

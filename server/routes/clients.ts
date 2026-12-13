@@ -10,6 +10,7 @@ import { errors } from '../errors';
 import { readJsonRequired } from '../http';
 import { zodDetails } from '../schemas';
 import * as clients from '../services/clients';
+import { idempotentCreate } from './idempotent';
 import type { ServiceContext } from '../services/invoices';
 
 export function registerClientRoutes(v1: Hono<AppEnv>, auth: MiddlewareHandler<AppEnv>, svc: (c: Context<AppEnv>) => ServiceContext) {
@@ -30,10 +31,12 @@ export function registerClientRoutes(v1: Hono<AppEnv>, auth: MiddlewareHandler<A
     );
   });
   v1.post('/clients', auth, async (c) => {
-    const client = await clients.createClient(svc(c), await readJsonRequired(c, CLIENT_BODY_BYTES));
-    withEtag(c, client);
-    c.header('location', `/api/v1/clients/${client.id}`);
-    return c.json({ client }, 201);
+    const ctx = svc(c);
+    const body = await readJsonRequired(c, CLIENT_BODY_BYTES);
+    const { body: res, status } = await idempotentCreate(c, ctx, 'POST /clients', body, async () => ({ client: await clients.createClient(ctx, body) }));
+    withEtag(c, res.client);
+    c.header('location', `/api/v1/clients/${res.client.id}`);
+    return c.json(res, status as 201);
   });
   v1.get('/clients/:id', auth, async (c) => {
     const client = await clients.getClient(svc(c), c.req.param('id'));

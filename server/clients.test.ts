@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { Scope } from '../shared/api';
-import { api, BASE, buildApp, connectAgent, createWorkspace, sampleInvoice, startD1, TestClock } from './test/helpers';
+import { api, BASE, buildApp, connectAgent, createWorkspace, sampleInvoice, scopedToolNames, startD1, TestClock } from './test/helpers';
 
 let d1: Awaited<ReturnType<typeof startD1>>;
 beforeAll(async () => {
@@ -329,11 +329,10 @@ describe('MCP client tools', () => {
     };
     expect((await scopesFor(['invoices:read'])).map((t) => t.name)).not.toContain('list_clients');
     const read = await scopesFor(['clients:read']);
-    // Plus the approval tools, which every credential lists (approvals.test.ts).
-    expect(read.map((t) => t.name).sort()).toEqual(['cancel_approval', 'get_approval', 'get_client', 'list_clients', 'list_my_approvals', 'request_approval']);
+    expect(scopedToolNames(read)).toEqual(['get_client', 'list_clients']);
     expect(read.find((t) => t.name === 'list_clients')!.annotations).toMatchObject({ readOnlyHint: true });
     const write = await scopesFor(['clients:write']);
-    expect(write.map((t) => t.name).sort()).toEqual(['cancel_approval', 'create_client', 'delete_client', 'get_approval', 'list_my_approvals', 'request_approval', 'update_client']);
+    expect(scopedToolNames(write)).toEqual(['create_client', 'delete_client', 'update_client']);
     expect(write.find((t) => t.name === 'delete_client')!.annotations).toMatchObject({ destructiveHint: true, idempotentHint: true });
     expect(write.find((t) => t.name === 'create_client')!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
     const all = await scopesFor(['invoices:write', 'clients:read']);

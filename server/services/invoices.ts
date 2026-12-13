@@ -35,7 +35,7 @@ export interface ServiceContext {
   activity?: ActivityRequest;
   /**
    * Public base URL of the app (links for the user, e.g. approval pages).
-   * Falls back to the configured APP_URL. (Minimal local link helper; see server/approvals/links.ts.)
+   * Falls back to the configured APP_URL. Links are built with server/appLinks.ts.
    */
   appUrl?: string;
   /**
@@ -172,10 +172,11 @@ export function listFiltersOf(q: {
   client?: string;
   client_id?: string;
   recurring_id?: string;
+  invoice_number?: string;
 }): Omit<InvoiceListFilters, 'today'> | undefined {
   const statuses = q.status?.filter((s) => s !== 'overdue');
   const overdue = q.status?.includes('overdue') ?? false;
-  if (!q.status?.length && !q.due_before && !q.due_after && !q.client && !q.client_id && !q.recurring_id) return undefined;
+  if (!q.status?.length && !q.due_before && !q.due_after && !q.client && !q.client_id && !q.recurring_id && !q.invoice_number) return undefined;
   return {
     statuses: statuses && statuses.length > 0 ? [...new Set(statuses)] : undefined,
     overdue,
@@ -184,6 +185,7 @@ export function listFiltersOf(q: {
     client: q.client,
     clientId: q.client_id,
     recurringId: q.recurring_id,
+    ...(q.invoice_number ? { invoiceNumber: q.invoice_number } : {}),
   };
 }
 

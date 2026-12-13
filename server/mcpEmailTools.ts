@@ -7,21 +7,13 @@
  * else becomes an approval request (server/approvals) unless
  * request_approval is false.
  */
-import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import type { Scope } from '../shared/api';
-import { EMAIL_LIMITS } from '../shared/email-template';
+import { EMAIL_LIMITS, maskEmail } from '../shared/email-template';
 import { INVOICE_THEMES } from '@/components/invoice/invoiceTheme';
-import { previewInvoiceEmail, sendInvoiceEmail } from './services/invoiceEmail';
+import { json, type ToolRegistrar } from './mcpTool';
+import { listInvoiceEmails, previewInvoiceEmail, sendInvoiceEmail } from './services/invoiceEmail';
 import { requestApprovalArg } from './approvals/mcp';
 import type { ServiceContext } from './services/invoices';
-
-type ToolRegistrar = <S extends z.ZodObject>(
-  name: string,
-  scope: Scope,
-  config: { title: string; description: string; inputSchema: S; annotations: Record<string, boolean> },
-  run: (args: z.infer<S>) => Promise<CallToolResult>,
-) => void;
 
 const preview = z.object({
   id: z.string().describe('Invoice id (UUID).'),
@@ -70,13 +62,6 @@ const bodyOf = ({ to, cc, cc_me, subject, message, theme }: EmailArgs) => ({
   ...(theme ? { theme } : {}),
 });
 
-function json(value: unknown): CallToolResult {
-  return {
-    content: [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-    structuredContent: value as Record<string, unknown>,
-  };
-}
-
 export function registerEmailTools(tool: ToolRegistrar, ctx: ServiceContext) {
   tool(
     'send_invoice_email',
@@ -108,5 +93,23 @@ export function registerEmailTools(tool: ToolRegistrar, ctx: ServiceContext) {
       annotations: { readOnlyHint: true },
     },
     async ({ id, ...rest }) => json(await previewInvoiceEmail(ctx, id, bodyOf(rest))),
+  );
+
+  tool(
+    'list_invoice_emails',
+    'invoices:read',
+    {
+      title: 'List emails of an invoice',
+      description:
+        'The emails sent (or attempted) for one invoice, newest first: status (queued, sent, failed), when, the recipient masked, and whether this server can send email right now. ' +
+        'Check it before send_invoice_email so you do not send twice.',
+      inputSchema: z.object({ id: z.string().describe('Invoice id (UUID).') }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ id }) => {
+      const res = await listInvoiceEmails(ctx, id);
+      // Addresses masked, as in the activity log: the history is for "was it sent?", not a list of confirmed recipients.
+      return json({ ...res, emails: res.emails.map((e) => ({ ...e, to: maskEmail(e.to), cc: e.cc.map(maskEmail) })) });
+    },
   );
 }

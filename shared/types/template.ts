@@ -9,7 +9,7 @@
  * workspace settings: `null` for taxRate / currency / paymentTermsDays /
  * clientId, and "" for the text fields.
  */
-import type { Actor, LineItem } from './invoice';
+import type { Actor, InvoiceFormData, LineItem } from './invoice';
 import { addDaysIso } from './client';
 import { mergePlaceholderReports, resolvePlaceholders, type PlaceholderContext, type PlaceholderResult } from '../template-placeholders';
 
@@ -120,4 +120,33 @@ export function invoiceFieldsFromTemplate(
   if (template.paymentTermsDays != null && ctx.issueDate) fields.dueDate = addDaysIso(ctx.issueDate, template.paymentTermsDays);
   if (template.clientId) fields.clientId = template.clientId;
   return { fields, ...mergePlaceholderReports(reports) };
+}
+
+/**
+ * Template form data from an invoice ("Save as template"): its line items,
+ * terms, notes, payment details and client. Dates and the invoice number are
+ * not part of a template; the due date becomes payment terms in days.
+ * Shared by the app ("Save as template") and the API (POST
+ * /invoices/:id/save-as-template, MCP `create_template_from_invoice`).
+ */
+export function templateDataFromInvoice(invoice: Partial<InvoiceFormData>, name: string, newId: () => string = () => crypto.randomUUID()): TemplateFormData {
+  let paymentTermsDays: number | null = null;
+  if (invoice.issueDate && invoice.dueDate) {
+    const days = Math.round((Date.parse(`${invoice.dueDate}T00:00:00Z`) - Date.parse(`${invoice.issueDate}T00:00:00Z`)) / 86_400_000);
+    if (Number.isFinite(days) && days >= 0) paymentTermsDays = days;
+  }
+  return {
+    name,
+    description: '',
+    clientId: invoice.clientId ?? null,
+    lineItems: (invoice.lineItems ?? [])
+      .filter((li) => li.description.trim() !== '')
+      .map((li) => ({ id: newId(), description: li.description, quantity: li.quantity, price: li.price })),
+    taxRate: typeof invoice.taxRate === 'number' ? invoice.taxRate : null,
+    currency: invoice.currency || null,
+    notes: invoice.notes ?? '',
+    paymentDetails: invoice.paymentDetails ?? '',
+    paymentTermsDays,
+    invoiceNamePattern: '',
+  };
 }

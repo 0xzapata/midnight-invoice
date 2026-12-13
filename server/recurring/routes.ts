@@ -10,6 +10,7 @@ import { zodDetails } from '../schemas';
 import { etagOf, parseIfMatch, type ServiceContext } from '../services/invoices';
 import { listRecurringQuerySchema, previewQuerySchema } from './schemas';
 import * as recurring from './service';
+import { idempotentCreate } from '../routes/idempotent';
 
 const BODY_BYTES = 64 * 1024;
 
@@ -23,10 +24,17 @@ export function registerRecurringRoutes(v1: Hono<AppEnv>, auth: MiddlewareHandle
     return c.json(await recurring.listRecurring(svc(c), { status: parsed.data.status, templateId: parsed.data.template_id }));
   });
   v1.post('/recurring', auth, async (c) => {
-    const schedule = await recurring.createRecurring(svc(c), await readJsonRequired(c, BODY_BYTES));
-    withEtag(c, schedule);
-    c.header('location', `/api/v1/recurring/${schedule.id}`);
-    return c.json({ recurring: schedule }, 201);
+    const ctx = svc(c);
+    const body = await readJsonRequired(c, BODY_BYTES);
+    const { body: res, status } = await idempotentCreate(c, ctx, 'POST /recurring', body, async () => ({ recurring: await recurring.createRecurring(ctx, body) }));
+    withEtag(c, res.recurring);
+    c.header('location', `/api/v1/recurring/${res.recurring.id}`);
+    return c.json(res, status as 201);
+  });
+  v1.post('/recurring/preview', auth, async (c) => {
+    const parsed = previewQuerySchema.safeParse(c.req.query());
+    if (!parsed.success) throw errors.validation(zodDetails(parsed.error), 'Invalid query parameters');
+    return c.json(await recurring.previewRecurringDraft(svc(c), await readJsonRequired(c, BODY_BYTES), parsed.data.count ?? 6));
   });
   v1.get('/recurring/:id', auth, async (c) => {
     const schedule = await recurring.getRecurring(svc(c), c.req.param('id'));

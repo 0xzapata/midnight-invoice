@@ -26,7 +26,9 @@ import {
 import { z } from 'zod';
 import { SCOPES, type Scope } from '../../shared/api';
 import { APPROVAL_KINDS, APPROVAL_LIMITS, APPROVAL_STATUSES, type ApprovalWithPreview, type PendingApprovalResponse } from '../../shared/approvals';
-import type { ToolRegistrar } from '../mcpClients';
+import { decodeCursor, encodeCursor, queryFingerprint } from '../cursor';
+import { errors } from '../errors';
+import { pageArgs, type ToolRegistrar } from '../mcpTool';
 import type { ServiceContext } from '../services/invoices';
 import { cancelApproval, getApproval, listApprovals, parseListApprovalsQuery, requestApprovalExplicitly } from './service';
 
@@ -157,21 +159,27 @@ export function registerApprovalTools(tool: ToolRegistrar, ctx: ServiceContext):
     null,
     {
       title: 'List your approval requests',
-      description: 'List the approval requests you made, newest first, with pendingCount.',
+      description: 'List the approval requests you made, newest first, with pendingCount. Pages of 50 by default: pass nextCursor back as cursor.',
       inputSchema: z.object({
         status: z.array(z.enum(APPROVAL_STATUSES)).optional().describe('Only these statuses (default: all).'),
         target_id: z.string().optional().describe('Only requests about this invoice, schedule or agent id.'),
-        limit: z.number().int().min(1).max(APPROVAL_LIMITS.listMax).optional().describe(`Max results (default ${APPROVAL_LIMITS.listDefault}).`),
+        ...pageArgs,
       }),
       annotations: { readOnlyHint: true },
     },
-    async ({ status, target_id, limit }) =>
-      json(
-        await listApprovals(
-          ctx,
-          parseListApprovalsQuery({ ...(status?.length ? { status: status.join(',') } : {}), ...(target_id ? { target_id } : {}), ...(limit ? { limit: String(limit) } : {}) }),
-        ),
-      ),
+    async ({ status, target_id, limit, cursor }) => {
+      const size = limit ?? APPROVAL_LIMITS.listDefault;
+      const fingerprint = queryFingerprint({ status: status ?? null, target_id: target_id ?? null });
+      const offset = cursor ? decodeCursor(cursor, 'approvals', 'offset') : null;
+      if (offset && offset.q !== fingerprint) throw errors.badRequest('This cursor belongs to a different query; start again without cursor');
+      const start = offset?.o ?? 0;
+      const query = parseListApprovalsQuery({ ...(status?.length ? { status: status.join(',') } : {}), ...(target_id ? { target_id } : {}) });
+      // One row more than the page tells whether another page exists.
+      const res = await listApprovals(ctx, { ...query, limit: size + 1 }, { offset: start });
+      const more = res.approvals.length > size;
+      const nextCursor = more ? encodeCursor({ k: 'offset', l: 'approvals', o: start + size, q: fingerprint }) : null;
+      return json({ ...res, approvals: res.approvals.slice(0, size), nextCursor, truncated: more });
+    },
   );
 
   tool(

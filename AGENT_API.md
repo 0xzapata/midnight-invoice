@@ -297,7 +297,8 @@ On approval (returned **exactly once**):
 ## REST endpoints
 
 All bodies are JSON (`Content-Type: application/json`). Errors always look like
-`{"error":{"code":"…","message":"…","details":…}}`.
+`{"error":{"code":"…","message":"…","details":…,"next":"…","appUrl":"…"}}`
+(see [Errors](#errors)).
 
 | Method | Path | Auth | Scope | Notes |
 |---|---|---|---|---|
@@ -312,12 +313,18 @@ All bodies are JSON (`Content-Type: application/json`). Errors always look like
 | POST | `/api/v1/agents/registrations/:user_code/approve` | workspace token | | Body optional `{scopes}` ⊆ requested → `{registration:{id,status:"approved",scopes}}` |
 | POST | `/api/v1/agents/registrations/:user_code/deny` | workspace token | | `{registration:{id,status:"denied"}}` |
 | GET | `/api/v1/agents` | workspace token | | `{agents:[{id,name,description,scopes,createdAt,lastUsedAt,revokedAt}]}` (revoked included) |
-| GET | `/api/v1/agents/me` | agent key | | `{agent:{id,name,description,scopes,workspace_id,createdAt}}` |
+| GET | `/api/v1/agents/me` | agent key | | `{agent:{id,name,description,scopes,workspace_id,createdAt}, access}`; `access` = what this key may do and lacks, its email limits and usage, links (same as MCP `get_my_access`, see [Agent helpers](#agent-helpers)) |
+| GET | `/api/v1/agents/me/reviews` | agent key | `invoices:read` | This agent's invoices whose sender details wait for the user's review: `{invoices:[{id,invoiceNumber,fields,appUrl}], note}` (names only; read-only) |
+| DELETE | `/api/v1/agents/me` | agent key | | The agent revokes its own access → `{disconnected:true, agentId}` (activity `agent.disconnected`) |
+| GET | `/api/v1/search` | any | per type (`invoices:read`, `clients:read`, `templates:read`) | [Finding things](#finding-things): `q`, `type`, `status`, `client_id`, `from`, `to`, `due_before`, `due_after`, `min_total`, `max_total`, `currency`, `sort`, `limit`, `cursor` → `{results, nextCursor, truncated, skipped}` |
+| GET | `/api/v1/currencies` | any | | `{currencies:[{code,name,symbol}]}` (accepted ISO 4217 codes) |
 | DELETE | `/api/v1/agents/:id` | workspace token | | 204, immediate, idempotent |
 | GET | `/api/v1/activity` | workspace token, or agent key | `activity:read` (agent: own entries only) | [Activity log](#activity-log), newest first |
 | GET | `/api/v1/agents/:id/activity` | workspace token, or that agent's key | `activity:read` for agents | Entries by or about one agent |
 | GET | `/api/v1/invoices` | any | `invoices:read` | Sync feed, see below |
-| POST | `/api/v1/invoices` | any | `invoices:write` | → 201 `{invoice}` + `ETag`, `Location` |
+| POST | `/api/v1/invoices` | any | `invoices:write` | → 201 `{invoice}` + `ETag`, `Location`; optional [`Idempotency-Key`](#idempotent-creates) |
+| POST | `/api/v1/invoices/:id/duplicate` | any | `invoices:write` + `invoices:read` | Optional `{issueDate, dueDate, invoiceNumber}` → 201 `{invoice, duplicateOf, warnings}` (a new draft, like the app's "Duplicate"); optional `Idempotency-Key` |
+| POST | `/api/v1/invoices/:id/save-as-template` | any | `templates:write` + `invoices:read` | `{name, description?}` → 201 `{template, fromInvoice, warnings}`; optional `Idempotency-Key` |
 | GET | `/api/v1/invoices/next-number` | any | `invoices:read` | `{invoiceNumber:"INV-0007"}` |
 | GET | `/api/v1/invoices/summary` | any | `invoices:read` | Counts and totals per currency, see [Status](#invoice-status) |
 | POST | `/api/v1/invoices/:id/mark-sent` | any | `invoices:write` | Optional body `{sentAt}`; `If-Match` → `{invoice}` + `ETag` |
@@ -329,18 +336,21 @@ All bodies are JSON (`Content-Type: application/json`). Errors always look like
 | PATCH | `/api/v1/invoices/:id` | any | `invoices:write` | Partial update → 200 |
 | DELETE | `/api/v1/invoices/:id` | any | `invoices:delete` | Soft delete → 204 |
 | GET | `/api/v1/clients` | any | `clients:read` | Search (`q`) and sync feed, see [Clients](#clients) |
-| POST | `/api/v1/clients` | any | `clients:write` | → 201 `{client}` + `ETag`, `Location` |
+| POST | `/api/v1/clients` | any | `clients:write` | → 201 `{client}` + `ETag`, `Location`; optional `Idempotency-Key` |
+| POST | `/api/v1/clients/import-from-invoices` | any | `clients:write` + `invoices:read` | Optional `{dry_run, limit}` → `{clients, candidates, skippedExisting, dryRun, truncated}`: saves the distinct Bill To parties of invoices as clients (at most 50 per call) |
 | GET | `/api/v1/clients/:id` | any | `clients:read` | `{client}` + `ETag`; 410 if deleted |
 | PUT | `/api/v1/clients/:id` | any | `clients:write` | Create-or-replace with client UUID → 201/200 |
 | PATCH | `/api/v1/clients/:id` | any | `clients:write` | Partial update (e.g. `{"archivedAt": "…"}`) → 200 |
 | DELETE | `/api/v1/clients/:id` | any | `clients:write` | Soft delete → 204 (invoices unchanged) |
 | GET | `/api/v1/templates` | any | `templates:read` | Search (`q`: name or description) and sync feed, see [Templates](#templates) |
-| POST | `/api/v1/templates` | any | `templates:write` | → 201 `{template}` + `ETag`, `Location` |
+| POST | `/api/v1/templates` | any | `templates:write` | → 201 `{template}` + `ETag`, `Location`; optional `Idempotency-Key` |
+| GET | `/api/v1/templates/placeholders` | any | `templates:read` | `{placeholders:[{name,description,example}]}` (the whitelist) |
+| POST | `/api/v1/templates/:id/preview` | any | `templates:read` | Same body as instantiate → `{template, invoice, placeholders:{unknown,unresolved,available}, warnings}`; nothing is saved |
 | GET | `/api/v1/templates/:id` | any | `templates:read` | `{template}` + `ETag`; 410 if deleted |
 | PUT | `/api/v1/templates/:id` | any | `templates:write` | Create-or-replace with client UUID → 201/200 |
 | PATCH | `/api/v1/templates/:id` | any | `templates:write` | Partial update (lineItems replaces the list) → 200 |
 | DELETE | `/api/v1/templates/:id` | any | `templates:write` | Soft delete → 204 (invoices unchanged) |
-| POST | `/api/v1/templates/:id/instantiate` | any | `invoices:write` + `templates:read` | Optional overrides → 201 `{invoice, template, placeholders, warnings}`, see [Creating an invoice from a template](#creating-an-invoice-from-a-template) |
+| POST | `/api/v1/templates/:id/instantiate` | any | `invoices:write` + `templates:read` | Optional overrides → 201 `{invoice, template, placeholders, warnings}`, see [Creating an invoice from a template](#creating-an-invoice-from-a-template); optional `Idempotency-Key` |
 | POST | `/api/v1/invoices/:id/send` | any | `invoices:send` | Email the invoice with its PDF; optional `Idempotency-Key`; see [Sending invoices by email](#sending-invoices-by-email) |
 | GET | `/api/v1/invoices/:id/emails` | any | `invoices:read` | `{emails:[…], delivery:{configured,fromAddress,fromName,pdfTheme,accountRequired,cooldownMinutes}}` (newest first) |
 | GET | `/api/v1/reviews` | workspace token | | "Needs your review": `{invoices:[{id,invoiceNumber,revision,agentName,fields:[{field,value,previous}]}], clients:[{id,name,email,revision,agentName}]}` — sender details / addresses the user has not entered or approved |
@@ -358,6 +368,7 @@ All bodies are JSON (`Content-Type: application/json`). Errors always look like
 | POST | `/api/v1/approvals/:id/deny` | workspace token | | → `{approval}` (`denied`); agents → 403 |
 | POST | `/api/v1/approvals/:id/cancel` | that agent's key | | Withdraw a pending request → `{approval}` (`cancelled`) |
 | POST | `/api/mcp` | any | per tool | MCP Streamable HTTP; GET/DELETE → 405 |
+| POST | `/api/mcp/readonly` | any | per tool | The same MCP server with read-only tools only, whatever the grant ([MCP](#mcp)) |
 
 "any" = workspace token or agent key.
 
@@ -747,12 +758,13 @@ curl -X POST "$BASE/api/v1/recurring" -H "Authorization: Bearer $KEY" -H 'Conten
 | Endpoint | Scope | Does |
 |---|---|---|
 | `GET /recurring?status=&template_id=` | `recurring:read` | List (oldest first) |
-| `POST /recurring` | `recurring:write` (+ `invoices:write`, `templates:read`, `clients:read` for a client) | Create (`status: "paused"` to create paused) |
+| `POST /recurring` | `recurring:write` (+ `invoices:write`, `templates:read`, `clients:read` for a client) | Create (`status: "paused"` to create paused); optional `Idempotency-Key` |
 | `GET/PUT/PATCH/DELETE /recurring/:id` | read / write | ETag = revision, `If-Match` like templates; PUT replaces the configuration (status and history kept); DELETE is soft and idempotent; generated invoices are kept |
 | `POST /recurring/:id/pause` / `resume` | `recurring:write` | Idempotent. Resume applies the catch-up policy at once |
 | `POST /recurring/:id/run-now` `{period?}` | `recurring:write` | Generates the next period now (201), or returns the invoice already generated for `period` (200) |
 | `POST /recurring/:id/approve-email` | workspace token (agents with `recurring:write` + `invoices:send`: 202 `pending_approval`) | Re-approves automatic emailing after an agent changed the template, client or invoice; sends a held email → `{recurring, emailed}` |
 | `GET /recurring/:id/preview?count=6` | `recurring:read` + `templates:read` | Upcoming dates + the next invoice rendered (placeholders resolved, totals) + any `problem` |
+| `POST /recurring/preview?count=6` | `recurring:read` + `templates:read` (+ `clients:read` when it bills a client) | The same for a schedule that is not saved yet (body = the create fields, `name` optional) → `{schedule:{summary,status,nextRunDate}, upcoming, nextInvoice, placeholders, warnings, problem}`; nothing is stored. Show it to the user before `POST /recurring` |
 | `GET /invoices?recurring_id=` | `invoices:read` | A schedule's generated invoices |
 
 Fields: `name`, `templateId` (required, a live template), `clientId` (bills
@@ -853,6 +865,82 @@ the client on file), under these rules:
   invoice's email history (`invoice.email_failed` for provider errors) and as
   `recurring.run_failed` with the `email_*` reason.
 
+### Finding things
+
+`GET /api/v1/search` (MCP `search`) finds invoices, clients and templates in
+one call. Prefer it to paging through lists.
+
+- `q`: free text, up to 4 words, all must match (case-insensitive) somewhere
+  in: invoice number, invoice name, client (Bill To) name, client email, line
+  descriptions, notes; client name, email, address, notes; template name,
+  description, line descriptions, notes.
+- Filters: `type` (comma list of `invoice`, `client`, `template`; default:
+  every type the credential can read), `status` (comma list, incl. the
+  virtual `overdue`), `client_id`, `from` / `to` (issue date, inclusive),
+  `due_before` / `due_after`, `min_total` / `max_total` (in the invoice's own
+  currency), `currency`. Invoice-only filters imply `type=invoice`.
+- `sort`: `relevance` (default with `q`; exact number > number prefix >
+  client > name > email > lines > notes), `updated` / `-updated` (default
+  without `q`: newest first), `issue_date`, `due_date`, `total`, each also with
+  `-` for descending.
+- Paging: `limit` (default 50, max 200) and `cursor` = `nextCursor` of the
+  previous page with the same query; `truncated` says more results exist.
+- Each result is compact: `type`, `id`, `score`, `matched` (field names) and
+  the summary fields (invoice: number, name, client, status, total +
+  currency, issue/due date; client: name, email, defaults; template: name,
+  description, line count) plus `appUrl`. Types the credential cannot read
+  are listed in `skipped` with the scope they need.
+
+```bash
+curl "$BASE/api/v1/search?q=globex&type=invoice&status=overdue&sort=due_date" -H "Authorization: Bearer $KEY"
+# → {"results":[{"type":"invoice","id":"1b9d…","invoiceNumber":"INV-0007","client":"Globex Corporation",
+#      "status":"sent","isOverdue":true,"total":1200,"currency":"EUR","dueDate":"2026-11-01",
+#      "appUrl":"https://invoices.example.com/invoice/1b9d…","matched":["client"],"score":55}],
+#    "nextCursor":null,"truncated":false,"skipped":[]}
+```
+
+One invoice by its number: `GET /invoices?invoice_number=INV-0042` (or MCP
+`get_invoice` with `number`; several invoices with the same number → `409
+conflict` with their ids).
+
+### Idempotent creates
+
+`POST /invoices`, `/clients`, `/templates`, `/recurring`,
+`/templates/:id/instantiate`, `/invoices/:id/duplicate` and
+`/invoices/:id/save-as-template` accept an `Idempotency-Key` header (the MCP
+create tools an `idempotencyKey` argument): 1–255 printable ASCII characters,
+e.g. a UUID you generate per intended create.
+
+- A repeat with the same key and the same request within 24 hours returns the
+  first answer (same status and body, header `Idempotent-Replayed: true`);
+  nothing is created again and no activity is recorded.
+- The same key with a different request → `409 idempotency_conflict`; while
+  the first request is still running → `409 idempotency_conflict` with
+  `Retry-After`.
+- A failed request frees its key (retry with the same key).
+- Keys are per credential (each agent and the user have their own) and
+  endpoint. Keys starting with `internal:` are reserved (`400`).
+
+### Agent helpers
+
+- `GET /agents/me` (MCP `get_my_access`, which also works for OAuth tokens
+  and lists `lockedTools`): `access = {principal, connection: "api_key" |
+  "oauth" | null, agent, workspaceId, scopes, missingScopes (each with what it
+  allows), email: {configured, canSend, limits: {perInvoiceCooldownMinutes,
+  workspaceHourly, workspaceDaily, agentHourly, agentDaily}, used: {agentHour,
+  agentDay}}, links: {app, agents, activity, settings, mcp, mcpReadOnly,
+  openapi}}`. A scope you lack is never granted silently: the user
+  re-authorises the agent (Agents page) to add it.
+- `GET /agents/me/reviews` (MCP `list_pending_reviews`): this agent's
+  invoices whose sender details the user has not approved yet (field names
+  and the invoice's `appUrl`). Approving stays in the app. Recipient
+  addresses are never reported here.
+- `DELETE /agents/me` (MCP `disconnect_me`): the agent revokes its own access
+  (only when the user asks). It can never revoke another agent.
+- Links: MCP results carry `appUrl` (absolute) on invoices, clients,
+  templates and recurring schedules; REST sync responses do not (they are
+  stored by the app), search results and errors do.
+
 ### Approvals
 
 Some decisions belong to the user alone: emailing an address or sender
@@ -952,7 +1040,7 @@ logged.
 
 | `action` | When | `changes` |
 |---|---|---|
-| `invoice.created` | POST, PUT that creates, `create_invoice`, `POST /templates/:id/instantiate`, `create_invoice_from_template`, a recurring schedule | `{status:{from:null,to}}` if not a draft; `{template:{id,label}}` when made from a template (one entry; the label is the template name at the time); from a schedule also `{recurring:{id,label}, trigger:"schedule"\|"run_now", skipped?}` (actor = system for scheduled runs, the caller for run-now) |
+| `invoice.created` | POST, PUT that creates, `create_invoice`, `POST /templates/:id/instantiate`, `create_invoice_from_template`, `POST /invoices/:id/duplicate`, `duplicate_invoice`, a recurring schedule | `{status:{from:null,to}}` if not a draft; `{template:{id,label}}` when made from a template (one entry; the label is the template name at the time); `{duplicateOf:{id,label}}` for a copy; from a schedule also `{recurring:{id,label}, trigger:"schedule"\|"run_now", skipped?}` (actor = system for scheduled runs, the caller for run-now) |
 | `invoice.updated` | PUT/PATCH/`update_invoice` that changed fields | `{fields:[…names]}` |
 | `invoice.status_changed` | status changed (mark-sent/-paid/void/reopen, PATCH/PUT `status`, `set_invoice_status`) | `{status:{from,to}, fields?}` |
 | `invoice.deleted` | DELETE, `delete_invoice` | |
@@ -963,12 +1051,13 @@ logged.
 | `invoice.reviewed` | the user approved an invoice's agent-written sender details / recipient (`POST /invoices/:id/review`) | `{fields}` (the approved field names) |
 | `client.reviewed` | the user confirmed a client's agent-written email address (`POST /clients/:id/review`) | `{fields: ["email"]}` |
 | `client.created` / `client.updated` / `client.archived` / `client.unarchived` / `client.deleted` | client writes | `{fields}` for updates |
-| `template.created` / `template.updated` / `template.archived` / `template.unarchived` / `template.deleted` | template writes (REST, MCP, sync) | `{fields}` (names only, never line text or notes) for updates |
+| `template.created` / `template.updated` / `template.archived` / `template.unarchived` / `template.deleted` | template writes (REST, MCP, sync) | `{fields}` (names only, never line text or notes) for updates; `{fromInvoice:{id,label}}` when saved from an invoice |
 | `settings.updated` | PUT /settings that changed something | `{fields}` |
 | `agent.approved` / `agent.denied` | the user decided a registration (entity `agent_registration`) | `{scopes}` granted |
 | `agent.registered` | the approved agent redeemed its device code (actor = the agent) | `{scopes}` |
 | `agent.revoked` | the user revoked an agent | |
 | `agent.revoked_key_used` | a revoked agent's key was used (401; at most once per agent and hour) | |
+| `agent.disconnected` | an agent revoked its own access (`DELETE /agents/me`, `disconnect_me`; actor = the agent) | |
 | `sync.bulk_upload` | the browser uploaded its local data when joining a workspace (one entry per upload) | `{counts:{invoices,clients,templates}}` |
 | `agent.oauth_authorized` | the user approved an MCP client on the OAuth consent screen (entity: the existing agent when re-authorising, else `oauth_client` with a stable `oc_…` reference and the client's name) | `{scopes, requestedScopes}` (narrowed when they differ) |
 | `agent.oauth_denied` | the user denied an MCP client | `{requestedScopes}` |
@@ -1105,75 +1194,142 @@ remote HTTP servers with headers; OAuth clients only need the URL):
 }
 ```
 
-Tools (only those your scopes allow are listed; others are rejected):
+Tools (only those your scopes allow are listed; calling one you lack answers `insufficient_scope`):
 
 | Tool | Scope | Annotations | Does |
 |---|---|---|---|
-| `list_invoices` | `invoices:read` | read-only | `{updated_since?, include_deleted?, limit?, status?: ("draft"\|"sent"\|"paid"\|"void"\|"overdue")[], due_before?, due_after?, client?, client_id?}` → same as `GET /invoices` |
+| `search` | per type (`invoices:read`, `clients:read`, `templates:read`) | read-only | `{q?, types?, status?, client_id?, from?, to?, due_before?, due_after?, min_total?, max_total?, currency?, sort?, limit?, cursor?}` → same as `GET /search` |
+| `list_invoices` | `invoices:read` | read-only | `{status?: ("draft"\|"sent"\|"paid"\|"void"\|"overdue")[], due_before?, due_after?, client?, client_id?, recurring_id?, invoice_number?, sort?: "updated"\|"-updated"\|"issue_date"\|"-issue_date"\|"due_date"\|"-due_date"\|"total"\|"-total", limit?, cursor?, detail?, updated_since?, include_deleted?}` → `{invoices, nextCursor, truncated}` (summaries unless `detail: "full"`) |
 | `get_invoice_summary` | `invoices:read` | read-only | `{oldest_overdue_limit?}` → same as `GET /invoices/summary` |
 | `set_invoice_status` | `invoices:write` | destructive, idempotent | `{id, status, paid_at?, sent_at?, expected_revision?}` → `{invoice, changed}`; same transition rules |
-| `get_invoice` | `invoices:read` | read-only | `{id}` |
+| `get_invoice` | `invoices:read` | read-only | `{id}` or `{number}` (e.g. `"INV-0042"`) → `{invoice}` (whole) |
 | `get_next_invoice_number` | `invoices:read` | read-only | `{}` |
-| `get_invoice_pdf` | `invoices:read` | read-only | `{id, theme?: "light"\|"dark"}` (default `dark`) → embedded `application/pdf` resource (base64) + download URL |
-| `create_invoice` | `invoices:write` | not destructive | `InvoiceInput` (defaults as REST) |
+| `get_invoice_pdf` | `invoices:read` | read-only | `{id, theme?: "light"\|"dark", embed?}` → a `resource_link` to `invoice://{id}/pdf` + the REST URL; base64 only with `embed: true` |
+| `create_invoice` | `invoices:write` | not destructive | `InvoiceInput` + `idempotencyKey?` (defaults as REST) |
+| `duplicate_invoice` | `invoices:write` + `invoices:read` | not destructive | `{id, issueDate?, dueDate?, invoiceNumber?, idempotencyKey?}` → same as `POST /invoices/:id/duplicate` |
 | `update_invoice` | `invoices:write` | destructive, idempotent | `{id, expected_revision?, …fields}` (PATCH semantics) |
 | `delete_invoice` | `invoices:delete` | destructive, idempotent | `{id}` |
 | `get_settings` | `settings:read` | read-only | `{}` |
+| `list_currencies` | — | read-only | `{}` → `{currencies:[{code,name,symbol}]}` |
 | `update_settings` | `settings:write` | destructive, idempotent | `{fromName?, fromEmail?, fromAddress?, paymentDetails?, notes?, taxRate?, currency?, request_approval?}` (PATCH semantics) → `{settings, updatedAt}`, or `pending_approval` for sender fields |
-| `list_clients` | `clients:read` | read-only | `{query?, limit?}` → `{clients, hasMore}` (search by name/email) |
+| `list_clients` | `clients:read` | read-only | `{query?, limit?, cursor?, detail?}` → `{clients, nextCursor, truncated}` (search by name/email) |
 | `get_client` | `clients:read` | read-only | `{id}` |
-| `create_client` | `clients:write` | not destructive | `ClientInput` |
+| `create_client` | `clients:write` | not destructive | `ClientInput` + `idempotencyKey?` |
 | `update_client` | `clients:write` | destructive, idempotent | `{id, expected_revision?, …fields}` (PATCH semantics) |
 | `delete_client` | `clients:write` | destructive, idempotent | `{id}` (soft delete; invoices unchanged) |
-| `list_templates` | `templates:read` | read-only | `{query?, limit?}` → `{templates, hasMore}` (search by name/description) |
+| `import_clients_from_invoices` | `clients:write` + `invoices:read` | not destructive, idempotent | `{dry_run?, limit?}` → same as `POST /clients/import-from-invoices` |
+| `list_templates` | `templates:read` | read-only | `{query?, limit?, cursor?, detail?}` → `{templates, nextCursor, truncated}` (search by name/description) |
 | `get_template` | `templates:read` | read-only | `{id}` |
-| `create_template` | `templates:write` | not destructive | `TemplateInput` |
+| `preview_template` | `templates:read` | read-only | `{id, …overrides}` → same as `POST /templates/:id/preview` (also lists the placeholders) |
+| `create_template` | `templates:write` | not destructive | `TemplateInput` + `idempotencyKey?` |
+| `create_template_from_invoice` | `templates:write` + `invoices:read` | not destructive | `{id, name, description?, idempotencyKey?}` → same as `POST /invoices/:id/save-as-template` |
 | `update_template` | `templates:write` | destructive, idempotent | `{id, expected_revision?, …fields}` (PATCH semantics) |
 | `delete_template` | `templates:write` | destructive, idempotent | `{id}` (soft delete; invoices unchanged) |
-| `create_invoice_from_template` | `invoices:write` + `templates:read` | not destructive | `{id, …overrides}` → same as `POST /templates/:id/instantiate` |
-| `list_recurring` | `recurring:read` | read-only | `{status?, template_id?}` → `{recurring}` |
+| `create_invoice_from_template` | `invoices:write` + `templates:read` | not destructive | `{id, …overrides, idempotencyKey?}` → same as `POST /templates/:id/instantiate` |
+| `list_recurring` | `recurring:read` | read-only | `{status?, template_id?, limit?, cursor?, detail?}` → `{recurring, email, nextCursor, truncated}` |
 | `get_recurring` | `recurring:read` | read-only | `{id}` |
-| `preview_recurring` | `recurring:read` (+ `templates:read`) | read-only | `{id, count?}` → same as `GET /recurring/:id/preview` |
-| `create_recurring` | `recurring:write` (+ `invoices:write`, `templates:read`) | not destructive | `RecurringInput` |
+| `preview_recurring` | `recurring:read` (+ `templates:read`) | read-only | `{id, count?}` → same as `GET /recurring/:id/preview`; or `{schedule, count?}` for an unsaved one (same as `POST /recurring/preview`) |
+| `create_recurring` | `recurring:write` (+ `invoices:write`, `templates:read`) | not destructive | `RecurringInput` + `idempotencyKey?` |
 | `update_recurring` | `recurring:write` (+ same) | destructive, idempotent | `{id, expected_revision?, …fields}` (PATCH semantics) |
 | `pause_recurring` / `resume_recurring` | `recurring:write` | idempotent | `{id}` |
 | `run_recurring_now` | `recurring:write` (+ same) | idempotent per period | `{id, period?}` → same as `POST /recurring/:id/run-now` |
 | `delete_recurring` | `recurring:write` | destructive, idempotent | `{id}` (generated invoices are kept) |
-| `get_my_activity` | `activity:read` | read-only | `{action?, entity_type?, entity_id?, since?, until?, before?, limit?}` → this agent's own activity entries (same as `GET /activity`) |
+| `get_my_activity` | `activity:read` | read-only | `{action?, entity_type?, entity_id?, since?, until?, cursor?, limit?}` → this agent's own activity entries + `nextCursor` (same as `GET /activity`) |
 | `send_invoice_email` | `invoices:send` | not read-only, not idempotent, open-world | `{id, to?, cc?, cc_me?, subject?, message?, theme?, idempotency_key?, request_approval?}` → same as `POST /invoices/:id/send` (directly only to the invoice `toEmail`, otherwise `pending_approval`; confirm with the user first) |
 | `preview_invoice_email` | `invoices:read` | read-only | `{id, to?, cc?, cc_me?, subject?, message?, theme?}` → same as `POST /invoices/:id/send/preview` |
+| `list_invoice_emails` | `invoices:read` | read-only | `{id}` → same as `GET /invoices/:id/emails`, addresses masked |
+| `get_my_access` | — | read-only | `{}` → who you are, granted and missing scopes, locked tools, email limits and usage, links (see [Agent helpers](#agent-helpers)) |
+| `list_pending_reviews` | `invoices:read` | read-only | `{}` → same as `GET /agents/me/reviews` (agents only) |
+| `disconnect_me` | — | destructive | `{confirm: true}` → same as `DELETE /agents/me` (agents only; only when the user asks) |
 | `request_approval` | any | not destructive, idempotent | `{kind, params, note?}` → `pending_approval` (see [Approvals](#approvals)) |
 | `get_approval` | any | read-only | `{id}` → `{approval}` (own requests only) |
-| `list_my_approvals` | any | read-only | `{status?, target_id?, limit?}` → `{approvals, pendingCount}` |
+| `list_my_approvals` | any | read-only | `{status?, target_id?, limit?, cursor?}` → `{approvals, pendingCount, nextCursor, truncated}` |
 | `cancel_approval` | any | not destructive | `{id}` → `{approval}` (`cancelled`) |
 
 `create_invoice` and `update_invoice` accept `clientId` (rules as in
 [Billing a saved client](#billing-a-saved-client)); their descriptions tell
-the model to look the client up with `list_clients` instead of inventing an
-address. `list_templates` and `create_invoice_from_template` tell the model
-to prefer an existing template whenever the user mentions one or a recurring
-invoice. `create_invoice_from_template` is listed only when the credential
-has both of its scopes; `create_invoice`/`update_invoice` do not offer
-`templateId`. The recurring tools tell the model to confirm cadence, start
-date, time zone and end with the user before creating or changing a schedule,
-and to pass `period` to `run_recurring_now`. `list_invoices` takes
-`recurring_id` for a schedule's generated invoices.
+the model to look the client up instead of inventing an address.
+`list_templates` and `create_invoice_from_template` tell the model to prefer
+an existing template whenever the user mentions one or a recurring invoice.
+`create_invoice`/`update_invoice` do not offer `templateId`. The recurring
+tools tell the model to confirm cadence, start date, time zone and end with
+the user before creating or changing a schedule, and to pass `period` to
+`run_recurring_now`. `list_invoices` takes `recurring_id` for a schedule's
+generated invoices.
 
 The tools that can need the user (`send_invoice_email`, `update_settings`,
 `create_recurring`, `update_recurring`, `resume_recurring`,
 `run_recurring_now`) take `request_approval` (default `true`); a
-`pending_approval` result is not an error.
+`pending_approval` result is not an error (their output schemas allow it:
+the usual keys become optional and `status`, `approvalId`, `approvalUrl` are
+added).
 
-Tool results carry the JSON as text and as `structuredContent`. Errors are
-tool results with `isError: true` and the REST error body as text.
+**Results.** Every tool declares an `outputSchema`; results carry compact
+JSON as text and as `structuredContent`. List tools and `search` return
+summaries (id, number/name, client, status, total + currency, dates,
+`appUrl`) in pages of 50 (max 200) with `nextCursor` and `truncated`;
+`detail: "full"` returns whole records; single-item `get_*` tools are always
+whole. Records carry `appUrl`, the page in the app to give the user.
+
+**Errors** are tool results with `isError: true` and the REST error body
+(`{error:{code, message, details?, next?, appUrl?, retryAfter?,
+requiredScopes?}}`) as text and `structuredContent`. A tool the credential
+lacks a scope for is not listed; calling it anyway answers
+`insufficient_scope` with `requiredScopes`, a `next` hint ("the user must
+re-authorise this agent") and `appUrl` = the Agents page — never "unknown
+tool". `get_my_access` lists such tools as `lockedTools`.
+
+**Read-only endpoint.** `POST /api/mcp/readonly` takes the same credentials
+(API keys and OAuth tokens) and serves the same server with only the
+read-only tools (and resources and prompts), whatever the grant; write tools
+answer `403 forbidden` with a hint to use `/api/mcp`. Use it for assistants
+that should only look things up.
+
+**Resources** (resource templates; listed only with the read scope, the JSON
+ones list the 50 most recently changed records):
+
+| URI | Scope | Contents |
+|---|---|---|
+| `invoice://{id}` | `invoices:read` | `{invoice}` (JSON, as `get_invoice`) |
+| `invoice://{id}/pdf{?theme}` | `invoices:read` | the PDF (`application/pdf`, base64 blob) |
+| `client://{id}` | `clients:read` | `{client}` (JSON) |
+| `template://{id}` | `templates:read` | `{template}` (JSON) |
+| `recurring://{id}` | `recurring:read` | `{recurring}` (JSON) |
+
+**Prompts**: `month_end_invoicing {month?}` and `chase_overdue {client?}`
+(with `invoices:read`), `bill_client_from_template {client?, template}` (with
+`templates:read`). Client and template arguments complete to the workspace's
+client and template names (`completion/complete`, with `clients:read` /
+`templates:read`).
+
+**Server instructions** tell the model to create drafts first, preview
+before sending, give the user the `approvalUrl` of a `pending_approval`
+result, tell the user to re-authorise on `insufficient_scope`, pass
+`idempotencyKey` on creates and prefer `search` over paging.
 
 ## Errors
+
+Every error body is `{"error": {code, message, details?, next?, appUrl?, retryAfter?, requiredScopes?}}`:
+
+- `code` is stable (table below); `message` is short and human-readable.
+- `next`: what to do now, in one sentence (e.g. "Wait retryAfter seconds,
+  then retry the same request.").
+- `appUrl`: the page in the app where the user sees the problem or must act
+  (e.g. the invoice to review, the Agents page to re-authorise, Settings).
+  Give it to the user.
+- `retryAfter`: seconds to wait (rate limits, maintenance, a request still in
+  progress); the `Retry-After` header says the same.
+- `requiredScopes` (`insufficient_scope`): the scopes the request needs. The
+  user must re-authorise the agent with them; they are never added silently.
+
+The same body is the MCP tool error. Errors never say which recipient
+addresses the user has confirmed.
 
 | HTTP | `error.code` |
 |---|---|
 | 400 | `validation_failed` (`details: [{path, message}]`), `invalid_json`, `bad_request`, `invalid_scope`, device-flow codes |
 | 401 | `unauthorized` (+ `WWW-Authenticate: Bearer realm="midnight-invoice", error="invalid_token"`) |
-| 403 | `insufficient_scope` (`details.requiredScope`, `WWW-Authenticate … error="insufficient_scope"`), `forbidden` (wrong credential type), `workspace_suspended` (the site operator suspended this workspace; applies to its token and all its agents), `registration_closed` (new workspaces / agent registrations are switched off), `recipient_not_allowed` (email recipient rules for agents), `invoice_needs_review` (sender name, email or payment details the user has not entered or approved; the user must review the invoice), `account_required_for_email` (the site only sends email for workspaces owned by a signed-in account), `account_required` (`POST /workspaces` only: the site requires a signed-in account for new workspaces) |
+| 403 | `insufficient_scope` (`details.requiredScope`, `requiredScopes`, `WWW-Authenticate … error="insufficient_scope", scope="…"`), `forbidden` (wrong credential type), `workspace_suspended` (the site operator suspended this workspace; applies to its token and all its agents), `registration_closed` (new workspaces / agent registrations are switched off), `recipient_not_allowed` (email recipient rules for agents), `invoice_needs_review` (sender name, email or payment details the user has not entered or approved; the user must review the invoice), `account_required_for_email` (the site only sends email for workspaces owned by a signed-in account), `account_required` (`POST /workspaces` only: the site requires a signed-in account for new workspaces) |
 | 404 | `not_found` |
 | 405 | `method_not_allowed` |
 | 409 | `conflict` (registration already decided; rare concurrent-write retry exhaustion; recurring: paused/ended schedule, not the next period), `invalid_status_transition`, `limit_reached` (too many recurring schedules, or the workspace's invoice / client / template limit; `details.max`, `details.kind`), `idempotency_conflict` (Idempotency-Key reused for another request, or still in progress) |
@@ -1182,7 +1338,7 @@ tool results with `isError: true` and the REST error body as text.
 | 413 | `payload_too_large` |
 | 415 | `unsupported_media_type` |
 | 202 | not an error: `pending_approval` (an [approval request](#approvals) was created; nothing was done yet) |
-| 429 | `rate_limited` (+ `Retry-After`; email limits add `details.reason`), `approval_limit_reached` (20 open approval requests per agent) |
+| 429 | `rate_limited` (+ `Retry-After` and `RateLimit-*` headers; email limits add `details.reason` and `details.limit`), `approval_limit_reached` (20 open approval requests per agent) |
 | 502 | `email_send_failed` (the email provider refused or failed; `details.email` is the recorded attempt) |
 | 503 | `email_not_configured` (no email provider set up on this server), `maintenance` (site in maintenance mode; `message` is the operator's notice, + `Retry-After`; `/health` keeps answering). Treat it and `workspace_suspended` as "pause and retry later", not as a rejection of your request. |
 | 503 | `recurring_disabled` (recurring generation switched off by the site; run-now only) |
@@ -1205,6 +1361,11 @@ stay available.
 
 ## Rate limits and abuse protection
 
+Every `429` carries `Retry-After` and the `RateLimit-Limit` (when the limit
+is known), `RateLimit-Remaining: 0` and `RateLimit-Reset` (seconds until the
+window resets) headers, and `retryAfter` in the body. Email limits are
+listed by `GET /agents/me` / `get_my_access` (`email.limits`, `email.used`).
+
 - `POST /workspaces` and `POST /agents/register`: 10 requests / 60 s per client
   IP and endpoint; `POST /agents/token` and user-code lookups/approvals: 30 / 60 s
   per IP and endpoint (Cloudflare Workers Rate Limiting binding — enforced per
@@ -1225,5 +1386,5 @@ CORS on `/api/v1` and `/api/mcp` (the API is same-origin for the app; agents
 call it server-to-server), OAuth access tokens on the REST API, confidential
 OAuth clients (client secrets, `private_key_jwt`), DPoP, OpenID Connect,
 webhooks (including email delivery events such as bounces), per-agent rate limits outside email, pagination of `GET /agents` and
-`GET /recurring` (bounded by the per-workspace schedule limit), daily or
+REST `GET /recurring` (bounded by the per-workspace schedule limit; MCP `list_recurring` pages), daily or
 custom cron recurring cadences.

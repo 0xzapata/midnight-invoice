@@ -124,7 +124,7 @@ export function createOperatorHook(deps: AppDeps, telemetry: TelemetryCollector)
   return createMiddleware<HookEnv>(async (c, next) => {
     const started = Date.now();
     const path = c.req.path;
-    const service = path.startsWith('/api/operator') ? 'operator' : path === '/api/mcp' ? 'mcp' : path.startsWith('/api/account') ? 'accounts' : 'rest';
+    const service = path.startsWith('/api/operator') ? 'operator' : path === '/api/mcp' || path === '/api/mcp/readonly' ? 'mcp' : path.startsWith('/api/account') ? 'accounts' : 'rest';
     await deps.settings.refresh();
 
     let blocked: ApiError | null = null;

@@ -4,7 +4,8 @@
  */
 import { z } from 'zod';
 import { ACTIVITY_PAGE } from '../shared/activity';
-import type { ToolRegistrar } from './mcpClients';
+import { decodeCursor, encodeCursor } from './cursor';
+import { json, type ToolRegistrar } from './mcpTool';
 import { isoDateTime } from './schemas';
 import { listActivity, parseActivityQuery } from './services/activity';
 import type { ServiceContext } from './services/invoices';
@@ -25,14 +26,20 @@ export function registerActivityTools(tool: ToolRegistrar, ctx: ServiceContext):
         entity_id: z.string().max(64).optional().describe('Only entries about this invoice/client id.'),
         since: isoDateTime.optional().describe('Only entries at or after this ISO timestamp.'),
         until: isoDateTime.optional().describe('Only entries at or before this ISO timestamp.'),
-        before: z.string().max(40).optional().describe('Paging cursor: next.before from the previous result.'),
+        cursor: z.string().max(1024).optional().describe('nextCursor from the previous page; omit for the newest entries.'),
+        before: z.string().max(40).optional().describe('Older paging form: next.before from the previous result (cursor is preferred).'),
         limit: z.number().int().min(1).max(ACTIVITY_PAGE.max).optional().describe(`Max entries (default ${ACTIVITY_PAGE.default}).`),
       }),
       annotations: { readOnlyHint: true },
     },
-    async (args) => {
-      const result = await listActivity(ctx, parseActivityQuery(args));
-      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], structuredContent: result as unknown as Record<string, unknown> };
+    async ({ cursor, ...args }) => {
+      const before = cursor ? decodeCursor(cursor, 'activity', 'before').b : args.before;
+      const result = await listActivity(ctx, parseActivityQuery({ ...args, ...(before ? { before } : {}) }));
+      return json({
+        ...result,
+        nextCursor: result.next ? encodeCursor({ k: 'before', l: 'activity', b: result.next.before }) : null,
+        truncated: result.hasMore,
+      });
     },
   );
 }
