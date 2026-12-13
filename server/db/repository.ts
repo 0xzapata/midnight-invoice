@@ -210,6 +210,7 @@ export function createRepository(db: D1Database) {
         db.prepare('DELETE FROM invoice_sender_review WHERE workspace_id = ?').bind(id),
         db.prepare('DELETE FROM sender_approved_values WHERE workspace_id = ?').bind(id),
         db.prepare('DELETE FROM agent_content_edits WHERE workspace_id = ?').bind(id),
+        db.prepare('DELETE FROM approval_requests WHERE workspace_id = ?').bind(id),
         db.prepare('DELETE FROM workspaces WHERE id = ?').bind(id),
       ]);
     },
@@ -374,6 +375,28 @@ export function createRepository(db: D1Database) {
       const row = await firstWith<{ revoked_at: string }>(db, stmt, also);
       if (!row) return 'not_found';
       return row.revoked_at === revokedAt ? 'revoked' : 'already_revoked';
+    },
+
+    /**
+     * Replaces an active API-key agent's scopes (an approved `scope.grant`
+     * request), compare-and-set on the scopes the user looked at. OAuth
+     * agents are excluded: they get more permissions by re-running consent.
+     */
+    async setAgentScopes(workspaceId: string, agentId: string, expected: string, scopes: string, also?: WriteAttachment): Promise<boolean> {
+      const stmt = db
+        .prepare(
+          `UPDATE agents SET scopes = ?
+            WHERE workspace_id = ? AND id = ? AND scopes = ? AND revoked_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM oauth_agents o WHERE o.workspace_id = agents.workspace_id AND o.agent_id = agents.id)
+        RETURNING id`,
+        )
+        .bind(scopes, workspaceId, agentId, expected);
+      return (await firstWith<{ id: string }>(db, stmt, also)) !== null;
+    },
+
+    /** Whether an agent was connected through OAuth (its permissions come from the consent screen). */
+    async isOAuthAgent(workspaceId: string, agentId: string): Promise<boolean> {
+      return (await db.prepare('SELECT 1 AS x FROM oauth_agents WHERE workspace_id = ? AND agent_id = ?').bind(workspaceId, agentId).first()) !== null;
     },
 
     /** Live (not deleted) rows of a synced collection in a workspace, for the per-workspace storage limits. */

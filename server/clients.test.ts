@@ -329,10 +329,11 @@ describe('MCP client tools', () => {
     };
     expect((await scopesFor(['invoices:read'])).map((t) => t.name)).not.toContain('list_clients');
     const read = await scopesFor(['clients:read']);
-    expect(read.map((t) => t.name).sort()).toEqual(['get_client', 'list_clients']);
+    // Plus the approval tools, which every credential lists (approvals.test.ts).
+    expect(read.map((t) => t.name).sort()).toEqual(['cancel_approval', 'get_approval', 'get_client', 'list_clients', 'list_my_approvals', 'request_approval']);
     expect(read.find((t) => t.name === 'list_clients')!.annotations).toMatchObject({ readOnlyHint: true });
     const write = await scopesFor(['clients:write']);
-    expect(write.map((t) => t.name).sort()).toEqual(['create_client', 'delete_client', 'update_client']);
+    expect(write.map((t) => t.name).sort()).toEqual(['cancel_approval', 'create_client', 'delete_client', 'get_approval', 'list_my_approvals', 'request_approval', 'update_client']);
     expect(write.find((t) => t.name === 'delete_client')!.annotations).toMatchObject({ destructiveHint: true, idempotentHint: true });
     expect(write.find((t) => t.name === 'create_client')!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
     const all = await scopesFor(['invoices:write', 'clients:read']);

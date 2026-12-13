@@ -28,7 +28,8 @@ approves in the app. OAuth access tokens only work on /api/mcp.
    Scopes: invoices:read, invoices:write, invoices:delete, settings:read,
    clients:read, clients:write, templates:read, templates:write,
    activity:read, invoices:send (email invoices; ask only if needed),
-   recurring:read, recurring:write
+   recurring:read, recurring:write, settings:write (change default currency,
+   tax rate, notes; sender details only with the user's approval)
 2. Show the user `user_code` and `verification_url_complete`; they approve it in the app.
 3. Poll POST /api/v1/agents/token with {"device_code"} every `interval` seconds
    until it returns {"api_key"} (errors: authorization_pending, slow_down,
@@ -48,7 +49,8 @@ approves in the app. OAuth access tokens only work on /api/mcp.
 - POST /api/v1/recurring {"name","templateId","clientId"?,"frequency":"weekly|biweekly|monthly|quarterly|yearly","startDate","timezone"?,"endDate"?|"maxOccurrences"?,"autoAction"?:"draft|mark_sent"}
   (scope recurring:write + invoices:write + templates:read; MCP create_recurring)
 - GET /api/v1/recurring/:id/preview (next dates + next invoice), POST …/pause | resume | run-now {"period"}
-- Generated invoices: GET /api/v1/invoices?recurring_id=…  Agents can never turn on automatic emailing.
+- Generated invoices: GET /api/v1/invoices?recurring_id=…  Agents cannot turn on automatic emailing
+  themselves: with invoices:send the call becomes a request the user approves (202 pending_approval).
 
 ## What did I already do?
 
@@ -58,17 +60,36 @@ approves in the app. OAuth access tokens only work on /api/mcp.
 
 ## Email an invoice to the client
 
+- POST /api/v1/invoices/:id/send/preview (scope invoices:read; MCP preview_invoice_email):
+  the email as it would go out and every rule that would stop or hold it (blockers).
 - POST /api/v1/invoices/:id/send (scope invoices:send; send an Idempotency-Key header)
-  emails the PDF to the invoice's toEmail. Agents cannot pick another recipient,
-  and only addresses the user entered in the app are allowed. A draft becomes sent.
-  The sender name, email and payment details must be the user's own (or approved
-  by the user in the app's "Needs your review"). Always confirm with the user
-  (invoice number, recipient, total) before sending.
-- Errors: 503 email_not_configured, 403 recipient_not_allowed, 403 invoice_needs_review
-  (ask the user to approve the invoice in the app), 403 account_required_for_email
+  emails the PDF to the invoice's toEmail. It goes out directly only to an address
+  the user entered in the app, with sender name, email and payment details that are
+  the user's own. Otherwise nothing is sent and you get 202 pending_approval (see
+  below). A draft becomes sent. Always confirm with the user (invoice number,
+  recipient, total) before sending.
+- Errors: 503 email_not_configured, 403 recipient_not_allowed / 403 invoice_needs_review
+  (only with ?request_approval=false), 403 account_required_for_email
   (the user must sign in to an account), 429 rate_limited (cooldown and caps; every
   recipient counts), 502 email_send_failed. History: GET /api/v1/invoices/:id/emails
 - MCP: send_invoice_email
+
+## When the user has to decide (approvals)
+
+- Sending to an address or with sender details an agent wrote, changing the sender
+  details in settings (PATCH /api/v1/settings, scope settings:write; MCP update_settings),
+  automatic emailing for a schedule and more permissions are the user's decision.
+  Such a call does nothing and answers 202 {"status":"pending_approval","approvalId",
+  "approvalUrl","summary","expiresAt"} (MCP: a normal tool result). Give the user the
+  approvalUrl and check GET /api/v1/approvals/:id (MCP get_approval) now and then.
+  Do not repeat the call: once approved, the server has done it.
+- Ask up front: POST /api/v1/approvals {"kind":"invoice.send|settings.update|
+  recurring.auto_email|scope.grant","params":{…},"note"?} (MCP request_approval).
+  More permissions: kind scope.grant, params {"scopes":[…]}.
+- Agents can never approve. Requests expire after 7 days; at most 20 open per agent.
+  Withdraw one with POST /api/v1/approvals/:id/cancel (MCP cancel_approval);
+  list yours with GET /api/v1/approvals (MCP list_my_approvals).
+- ?request_approval=false (MCP request_approval:false) returns the 403 instead.
 
 ## Docs
 

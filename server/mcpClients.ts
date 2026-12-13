@@ -2,7 +2,7 @@
  * MCP tools for saved clients, registered by server/mcp.ts through its
  * scope-gated `tool` helper (hidden unless the credential has the scope).
  */
-import type { CallToolResult } from '@modelcontextprotocol/server';
+import type { CallToolResult, ScopeChallengeHandler } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Scope } from '../shared/api';
 import { CLIENT_LIMITS } from '../shared/types/client';
@@ -13,8 +13,9 @@ import type { ServiceContext } from './services/invoices';
 
 export type ToolRegistrar = <S extends z.ZodObject>(
   name: string,
-  scope: Scope,
-  config: { title: string; description: string; inputSchema: S; annotations: Record<string, boolean> },
+  /** null: listed for every credential (the approval tools check who may call them themselves). */
+  scope: Scope | null,
+  config: { title: string; description: string; inputSchema: S; annotations: Record<string, boolean>; scopeChallenge?: ScopeChallengeHandler },
   run: (args: z.infer<S>) => Promise<CallToolResult>,
 ) => void;
 

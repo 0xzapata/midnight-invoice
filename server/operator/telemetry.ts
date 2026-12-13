@@ -176,20 +176,23 @@ export function percentile(hist: number[], q: number): number | null {
 }
 
 /** MCP tools counted in the Email group (sends and failures next to the REST send endpoint). */
-const EMAIL_MCP_TOOLS = new Set(['tool send_invoice_email']);
+const EMAIL_MCP_TOOLS = new Set(['tool send_invoice_email', 'tool preview_invoice_email']);
+/** MCP tools counted in the Approvals group. */
+const APPROVAL_MCP_TOOLS = new Set(['tool request_approval', 'tool get_approval', 'tool list_my_approvals', 'tool cancel_approval']);
 
 /** Route-group ("part of the site") for a metric. */
 export function groupOf(metric: string): { service: string; group: string; name: string } {
   const [service, name = ''] = metric.split('|');
-  if (service === 'mcp') return { service, group: EMAIL_MCP_TOOLS.has(name) ? 'Email' : 'MCP endpoint', name };
+  if (service === 'mcp') return { service, group: EMAIL_MCP_TOOLS.has(name) ? 'Email' : APPROVAL_MCP_TOOLS.has(name) ? 'Approvals' : 'MCP endpoint', name };
   if (service === 'operator') return { service, group: 'Operator console', name };
   if (service === 'accounts') return { service, group: name.startsWith('sign-in') || name.includes(' /auth/') ? 'Account sign-in' : 'Accounts', name };
   const path = name.replace(/^[A-Z]+ /, '');
   let group = 'REST: other';
   if (name.endsWith('(sync)')) group = 'Sync';
-  else if (/^\/invoices\/:id\/(send|emails)$/.test(path)) group = 'Email';
+  else if (/^\/invoices\/:id\/(send|send\/preview|emails)$/.test(path)) group = 'Email';
   else if (path.startsWith('/invoices/:id/pdf')) group = 'PDF rendering';
   else if (path === '/invoices/summary' || /^\/invoices\/:id\/(mark-sent|mark-paid|void|reopen)$/.test(path)) group = 'Invoice status';
+  else if (path.startsWith('/approvals')) group = 'Approvals';
   else if (path.startsWith('/clients')) group = 'Clients';
   else if (path.startsWith('/templates')) group = 'Templates';
   else if (path.startsWith('/recurring')) group = 'Recurring';

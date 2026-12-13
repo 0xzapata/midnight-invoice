@@ -67,6 +67,15 @@ export const ACTIVITY_ACTIONS = [
   'recurring.run_failed',
   // The user re-approved automatic emailing after an agent changed the template, client or invoice (security fix M1)
   'recurring.email_approved',
+  // Agent requests, user approves (server/approvals): entity = the request (`approval`)
+  'approval.requested',
+  'approval.approved',
+  'approval.denied',
+  'approval.expired',
+  'approval.cancelled',
+  'approval.failed',
+  // A device-flow agent was given more permissions (an approved scope.grant request)
+  'agent.scopes_granted',
 ] as const;
 
 export type KnownActivityAction = (typeof ACTIVITY_ACTIONS)[number];
@@ -86,11 +95,12 @@ export const ACTIVITY_ACTION_GROUPS = {
   settings: { label: 'Settings', prefixes: ['settings.'] },
   sync: { label: 'Sync uploads', prefixes: ['sync.'] },
   account: { label: 'Account & devices', prefixes: ['account.'] },
+  approvals: { label: 'Approvals', prefixes: ['approval.'] },
 } as const;
 export type ActivityActionGroup = keyof typeof ACTIVITY_ACTION_GROUPS;
 
 /** Kinds of things an entry can be about. Open for new features. */
-export type ActivityEntityType = 'invoice' | 'client' | 'template' | 'recurring' | 'settings' | 'agent' | 'agent_registration' | (string & {});
+export type ActivityEntityType = 'invoice' | 'client' | 'template' | 'recurring' | 'settings' | 'agent' | 'agent_registration' | 'approval' | (string & {});
 
 export type ActivityActor =
   | { type: 'user' }
@@ -138,6 +148,12 @@ export interface ActivityChanges {
   skipped?: number;
   /** How a recurring run was started: by the schedule or by "run now". */
   trigger?: 'schedule' | 'run_now';
+  /**
+   * `approval.*` entries: the request's kind and the requesting agent. Also on
+   * every entry recorded while carrying out an approved request (e.g. the
+   * `invoice.emailed` by the user that agent X asked for).
+   */
+  approval?: { id: string; kind: string; requestedBy: string | null; reasons?: string[] };
 }
 
 export type ActivitySource = 'rest' | 'mcp' | 'system';

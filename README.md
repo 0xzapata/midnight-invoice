@@ -40,6 +40,7 @@ With the optional backend (opt-in per browser, *Settings → Cloud sync & agents
 - 👤 Optional accounts (when the operator enables them): sign in with WorkOS AuthKit to reach your workspace from any browser, with per-device keys you can revoke
 - 🔁 Recurring invoices (`/recurring`): an invoice from a template every week, two weeks, month, quarter or year, in your time zone, even when the app is closed; as a draft, marked sent or emailed to the client
 - ✉️ Send an invoice by email with the PDF attached (needs an email provider set up by the site operator)
+- ✋ Approvals (`/approvals`): when an agent needs your decision (emailing an address it wrote, changing your sender or payment details, automatic emailing, more permissions) it asks instead of failing; you see exactly what would happen and approve or deny
 - 🕵️ Activity log (`/activity`): what you, each AI agent and your recurring schedules did, with filters, per-agent views and a History section on each invoice
 - 🤖 AI agents: approve an agent from the app (permissions you can narrow), see what it created or edited, revoke it any time; REST API and remote MCP server, with OAuth sign-in for MCP clients ("paste the URL, approve, done")
 - 🛠️ A private operator console (`/operator`) for the site owner: telemetry, workspaces, settings, encryption of secrets, maintenance mode, redeploys
@@ -243,6 +244,7 @@ Registered in `server/scheduled.ts`; each cron must also be in
 | `17 * * * *` | `accounts.cleanup` | Expired sign-in states, ended sessions, device keys revoked over 30 days ago |
 | `7 * * * *` | `recurring.generate` | Generates due recurring invoices (and retries failed generations and emails) |
 | `43 3 * * *` | `activity.retention` | Prunes the activity log per the retention settings |
+| `17 * * * *` | `approvals.expire` | Marks agent approval requests nobody decided within 7 days as expired |
 
 ## Operator console (`/operator`)
 
@@ -466,7 +468,7 @@ on the Agents page marked *OAuth*.
    it wants (`invoices:read`, `invoices:write`, `invoices:delete`,
    `settings:read`, `clients:read`, `clients:write`, `templates:read`,
    `templates:write`, `activity:read`, `invoices:send`, `recurring:read`,
-   `recurring:write`) and shows you a code like `WDJB-MJHT`.
+   `recurring:write`, `settings:write`) and shows you a code like `WDJB-MJHT`.
 2. You approve it in the app (`/agents/approve?code=…`), optionally with fewer
    scopes.
 3. The agent polls `POST /api/v1/agents/token` and receives its API key once.
@@ -483,7 +485,24 @@ recurring schedules, but **only you** can make a schedule email each invoice
 automatically; `activity:read` lets it read its *own* activity entries;
 `invoices:send` (marked as sensitive on the approval screen) lets it email an
 invoice to the client address you entered yourself, with its own hourly and
-daily limits. New scopes are never added to agents approved earlier.
+daily limits; `settings:write` lets it change your default currency, tax rate
+and notes, and *propose* new sender or payment details. New scopes are never
+added to agents approved earlier.
+
+**Approvals.** Whatever only you may decide — emailing an address or sender
+details an agent wrote, changing your sender name, email, address or payment
+details, automatic emailing for a recurring schedule, giving an agent more
+permissions — an agent can *ask* for instead of failing. Nothing happens
+until you decide on **Approvals** (header, with a count of open requests while
+cloud sync is on): each request shows the agent, what exactly would happen
+(the email with its recipient and attachment, the settings before → after,
+the schedule change, the permissions added) and Approve / Deny. Approving
+runs that exact action as you, after checking it against the current data;
+the activity log says "requested by &lt;agent&gt;, approved by you". Agents can
+never approve anything themselves, requests expire after 7 days, and
+revoking an agent cancels its open requests. An invoice with an open request
+shows a banner. MCP clients connected with OAuth get more permissions by
+signing in again; the consent screen marks what is new.
 
 ### Connecting an agent (as a user)
 

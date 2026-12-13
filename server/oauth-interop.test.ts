@@ -167,7 +167,21 @@ describe.each<Mode>(['legacy', 'modern'])('official MCP client SDK OAuth flow (%
     const second = connect(env, provider, mode);
     await second.done;
     const tools = (await second.client.listTools()).tools.map((t) => t.name).sort();
-    expect(tools).toEqual(['get_client', 'get_invoice', 'get_invoice_pdf', 'get_invoice_summary', 'get_next_invoice_number', 'list_clients', 'list_invoices']);
+    // Plus the approval tools (every credential) and preview_invoice_email (invoices:read).
+    expect(tools).toEqual([
+      'cancel_approval',
+      'get_approval',
+      'get_client',
+      'get_invoice',
+      'get_invoice_pdf',
+      'get_invoice_summary',
+      'get_next_invoice_number',
+      'list_clients',
+      'list_invoices',
+      'list_my_approvals',
+      'preview_invoice_email',
+      'request_approval',
+    ]);
     const listed = await second.client.callTool({ name: 'list_invoices', arguments: {} });
     expect(listed.isError).toBeFalsy();
     await second.client.close();
@@ -176,7 +190,7 @@ describe.each<Mode>(['legacy', 'modern'])('official MCP client SDK OAuth flow (%
     env.clock.advance(61 * 60 * 1000);
     const third = connect(env, provider, mode);
     await third.done;
-    expect((await third.client.listTools()).tools.length).toBe(7);
+    expect((await third.client.listTools()).tools.length).toBe(12);
     expect(provider.stored?.refresh_token).toMatch(/^mi_rt_/);
     expect(provider.stored?.refresh_token).not.toBe(firstRefresh);
     await third.client.close();

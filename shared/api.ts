@@ -9,6 +9,22 @@ import type { InvoiceTemplate } from './types/template';
 import type { InvoiceStatus, InvoiceSummary } from './invoice-status';
 import type { RecurringAutoAction, RecurringFrequency, RecurringSchedule } from './recurring';
 export type { ActivityAction, ActivityActor, ActivityChanges, ActivityEntry, ActivityEntityType, ActivitySource, ListActivityResponse } from './activity';
+export type {
+  ApprovalKind,
+  ApprovalPreview,
+  ApprovalReason,
+  ApprovalRequest,
+  ApprovalResponse,
+  ApprovalResult,
+  ApprovalStatus,
+  ApprovalWithPreview,
+  ApproveApprovalRequest,
+  CreateApprovalRequest,
+  EmailBlocker,
+  EmailPreviewResponse,
+  ListApprovalsResponse,
+  PendingApprovalResponse,
+} from './approvals';
 
 export const API_BASE_PATH = '/api/v1';
 export const MCP_PATH = '/api/mcp';
@@ -19,6 +35,7 @@ export const SCOPES = [
   'invoices:write',
   'invoices:delete',
   'settings:read',
+  'settings:write',
   'clients:read',
   'clients:write',
   'templates:read',
@@ -35,6 +52,8 @@ export const SCOPE_DESCRIPTIONS: Record<Scope, string> = {
   'invoices:write': 'Create and update invoices, including status changes (mark sent, paid or void)',
   'invoices:delete': 'Delete invoices',
   'settings:read': 'Read the default sender settings',
+  'settings:write':
+    'Change the default currency, tax rate and notes. Changes to the sender name, email, address or payment details are only proposed: the user approves them in the app',
   'clients:read': 'List, search and read saved clients; bill invoices to a saved client (clientId)',
   'clients:write': 'Create, update, archive and delete saved clients (never changes existing invoices)',
   'templates:read': 'List and read invoice templates; with invoices:write, create invoices from a template',
@@ -97,7 +116,9 @@ export type ApiErrorCode =
   | 'recipient_not_allowed'
   | 'invoice_needs_review'
   | 'account_required_for_email'
-  | 'idempotency_conflict';
+  | 'idempotency_conflict'
+  // Approval requests (agent requests, user approves): this agent has too many open requests (HTTP 429)
+  | 'approval_limit_reached';
 
 export interface ApiErrorBody {
   error: {
@@ -357,6 +378,14 @@ export interface SettingsResponse {
 }
 
 export type PutSettingsRequest = DefaultSettings;
+
+/**
+ * Body of PATCH /api/v1/settings — any subset. Agents need `settings:write`
+ * and may change currency, taxRate and notes directly; a change to fromName,
+ * fromEmail, fromAddress or paymentDetails becomes an approval request (202
+ * pending_approval) and nothing is written until the user approves it.
+ */
+export type PatchSettingsRequest = Partial<DefaultSettings>;
 
 // ---------------------------------------------------------------------------
 // Meta

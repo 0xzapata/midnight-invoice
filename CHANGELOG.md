@@ -110,8 +110,8 @@ configuration is gone.
   3.1 at `/api/v1/openapi.json`; `public/llms.txt`. See `AGENT_API.md`.
 - **Scopes**: `invoices:read|write|delete`, `settings:read`,
   `clients:read|write`, `templates:read|write`, `activity:read` (own entries
-  only), `invoices:send` (sensitive), `recurring:read|write`. New scopes are
-  never added to existing agents.
+  only), `invoices:send` (sensitive), `recurring:read|write`,
+  `settings:write`. New scopes are never added to existing agents.
 - **Remote MCP server** (`/api/mcp`, official MCP TypeScript SDK v2, stateless
   Streamable HTTP) with scope-filtered tools for invoices, status, PDFs,
   clients, templates, recurring schedules, email and the agent's own activity.
@@ -125,6 +125,31 @@ configuration is gone.
   address, only one the user entered themselves, and only invoices whose sender
   name, email and payment details are the user's own or approved by the user
   ("Needs your review"); caps per workspace, agent, IP and site (see Security).
+- **Agent requests, user approves** (`/approvals`, `/api/v1/approvals`,
+  migration `0012`): calls that only the user may decide (emailing an address
+  or sender details an agent wrote, changing the sender details in settings,
+  automatic emailing for a recurring schedule, more permissions) no longer
+  dead-end on a 403. Nothing is done; the agent gets `202 pending_approval`
+  (MCP: a structured result, or URL-mode elicitation where the client supports
+  it) with a link for the user, and the user approves or denies the exact
+  action on the Approvals page (pending requests grouped by agent with what
+  will happen, a before → after diff for settings and permissions, history;
+  header badge with the open count; a banner on affected invoices). Approving
+  re-checks and runs the action as the user; activity says "requested by
+  <agent>, approved by you". Only the workspace / device token can approve
+  (agent keys and OAuth tokens never can; elicitation form answers never
+  count). Requests are deduplicated, capped at 20 open per agent, expire after
+  7 days (hourly `approvals.expire` job) and are cancelled when the agent is
+  revoked. `?request_approval=false` / `request_approval: false` keeps the old
+  403, whose `details.next` says how to ask. New: scope `settings:write`
+  (`PUT`/`PATCH /settings`, MCP `update_settings`: currency, tax rate and
+  notes directly, sender fields by approval), `POST /invoices/:id/send/preview`
+  and MCP `preview_invoice_email` (the email plus every blocker), MCP
+  `request_approval`, `get_approval`, `list_my_approvals`, `cancel_approval`;
+  `send_invoice_email` takes `to`/`cc` (an override always needs approval).
+  Device-flow agents get more scopes on the same agent (`scope.grant`); OAuth
+  clients get an MCP scope step-up challenge and the consent screen marks new
+  permissions.
 - App UI: consent screens (`/agents/approve`, `/agents/authorize`) that show
   agent-supplied text as plain text and only narrow permissions; an Agents page
   with connection help, permissions, last use and revoke; "by / edited by

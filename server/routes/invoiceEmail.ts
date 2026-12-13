@@ -1,6 +1,7 @@
 /**
  * Email routes, registered by createApp():
  * - POST /invoices/:id/send    (invoices:send; optional Idempotency-Key header)
+ * - POST /invoices/:id/send/preview (invoices:read; nothing is sent)
  * - GET  /invoices/:id/emails  (invoices:read)
  * - GET  /reviews, POST /invoices/:id/review, POST /clients/:id/review (workspace token only)
  * Use-cases: server/services/invoiceEmail.ts.
@@ -8,7 +9,7 @@
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import type { AppEnv } from '../app';
 import { clientIp, readJson } from '../http';
-import { listInvoiceEmails, sendInvoiceEmail } from '../services/invoiceEmail';
+import { listInvoiceEmails, previewInvoiceEmail, sendInvoiceEmail } from '../services/invoiceEmail';
 import { etagOf, parseIfMatch, type ServiceContext } from '../services/invoices';
 import { listReviews, reviewClient, reviewInvoice } from '../services/review';
 
@@ -27,6 +28,8 @@ export function registerInvoiceEmailRoutes(
     if (result.replayed) c.header('idempotent-replayed', 'true');
     return c.json(result);
   });
+
+  v1.post('/invoices/:id/send/preview', auth, async (c) => c.json(await previewInvoiceEmail(svc(c), c.req.param('id'), await readJson(c, SEND_BODY_BYTES))));
 
   v1.get('/invoices/:id/emails', auth, async (c) => c.json(await listInvoiceEmails(svc(c), c.req.param('id'))));
 

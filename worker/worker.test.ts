@@ -99,13 +99,19 @@ describe('agent flow, REST, MCP and PDF in workerd', () => {
     const mcp = new Client({ name: 'e2e', version: '1.0.0' });
     await mcp.connect(transport);
     const tools = (await mcp.listTools()).tools.map((t) => t.name).sort();
+    // Plus the approval tools (every credential) and preview_invoice_email (invoices:read).
     expect(tools).toEqual([
+      'cancel_approval',
       'create_invoice',
+      'get_approval',
       'get_invoice',
       'get_invoice_pdf',
       'get_invoice_summary',
       'get_next_invoice_number',
       'list_invoices',
+      'list_my_approvals',
+      'preview_invoice_email',
+      'request_approval',
       'set_invoice_status',
       'update_invoice',
     ]);
